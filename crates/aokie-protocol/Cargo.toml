@@ -11,7 +11,7 @@ chrono.workspace = true
 ed25519-dalek = { version = "2", features = ["signature"] }
 serde.workspace = true
 serde_json.workspace = true
-sha2 = "0.10"
+sha2 = "0.11"
 uuid.workspace = true
 
 # The steady clock protocol time is held against (src/clock.rs): the boot
