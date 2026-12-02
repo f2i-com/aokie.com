@@ -41,11 +41,17 @@ jobs:
         run: sh render-test.sh
 
       - name: Temporary secrets
+        # As the README's setup: Docker mounts a file secret with its host owner and mode, and each container reads
+        # its own as an unprivileged user (gateway 65532, coturn's nobody 65534). Left as the runner's 0600 files,
+        # both entrypoints stop with "secret is not readable" and the boot below never turns healthy.
         run: |
           umask 077
           openssl rand -hex 32 > secrets/admission-hmac.txt
           openssl rand -hex 32 > secrets/lease-hmac.txt
           openssl rand -hex 32 > secrets/turn-rest.txt
+          sudo chown 65532:65532 secrets/admission-hmac.txt secrets/lease-hmac.txt
+          sudo chown 65534:65534 secrets/turn-rest.txt
+          sudo chmod 0400 secrets/admission-hmac.txt secrets/lease-hmac.txt secrets/turn-rest.txt
 
       - name: Compose config — public profile
         run: |
