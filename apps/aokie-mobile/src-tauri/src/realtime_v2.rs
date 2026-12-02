@@ -6517,14 +6517,17 @@ fn realtime_profile_id(config: &RealtimeConfig) -> Result<String, String> {
     ) {
         (Some(_), Some(profile_id)) => Ok(profile_id.to_owned()),
         (None, None) => {
-            let digest = Sha256::digest(
+            let digest: String = Sha256::digest(
                 format!(
                     "{}\0{}\0{}",
                     config.gateway_url, config.app_id, config.device_id
                 )
                 .as_bytes(),
-            );
-            Ok(format!("custom_{digest:x}"))
+            )
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+            Ok(format!("custom_{digest}"))
         }
         _ => Err("managed realtime profile binding is incomplete".into()),
     }

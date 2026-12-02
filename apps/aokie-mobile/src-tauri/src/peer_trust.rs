@@ -278,7 +278,7 @@ fn validate_pin(pin: &PersistedPeerPin) -> Result<(), String> {
 
 fn pin_account(profile_id: &str) -> String {
     let digest = Sha256::digest(profile_id.as_bytes());
-    format!("aokie-desktop-peer-pin-v1:{digest:x}")
+    format!("aokie-desktop-peer-pin-v1:{}", hex(&digest))
 }
 
 fn random_id(prefix: &str) -> String {

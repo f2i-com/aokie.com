@@ -22,7 +22,7 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 chrono = { workspace = true }
 # pki.rs hashes cert bytes (thumbprints) with SHA-256.
-sha2 = "0.10"
+sha2 = "0.11"
 
 # Windows driver-signing + install surface. The crypto/catalog/sip/
 # certificate/wintrust features mirror the legacy app's set: we mirror

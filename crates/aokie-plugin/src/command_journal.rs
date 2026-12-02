@@ -222,7 +222,10 @@ pub fn prune_file(path: &Path) -> usize {
 fn payload_hash(payload: &Value) -> Result<String, String> {
     let canonical = canonicalize(payload);
     let encoded = serde_json::to_vec(&canonical).map_err(|e| e.to_string())?;
-    Ok(format!("{:x}", Sha256::digest(encoded)))
+    Ok(Sha256::digest(encoded)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect())
 }
 
 fn canonicalize(value: &Value) -> Value {

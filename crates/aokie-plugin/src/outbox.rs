@@ -1381,7 +1381,8 @@ impl Outbox {
             .prepare("SELECT status, COUNT(*) FROM aokie_outbox GROUP BY status")?;
         let mut counts = OutboxCounts::default();
         let rows = stmt.query_map([], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, u64>(1)?))
+            let count = row.get::<_, i64>(1)?.max(0) as u64;
+            Ok((row.get::<_, String>(0)?, count))
         })?;
         for row in rows {
             let (status, n) = row?;

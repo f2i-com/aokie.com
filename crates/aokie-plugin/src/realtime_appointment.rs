@@ -657,7 +657,10 @@ pub fn validate_with_readback(
         date,
         time
     );
-    let digest = format!("{:x}", Sha256::digest(identity.as_bytes()));
+    let digest: String = Sha256::digest(identity.as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
     Ok(ValidatedAppointmentRequest {
         request_id: format!("appt_{}", &digest[..32]),
         caller_name,

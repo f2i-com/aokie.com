@@ -17,17 +17,12 @@ updates:
       workspace-minor-patch:
         update-types: [minor, patch]
 
-  # Self-host gateway container — its own lockfile, deliberately distinct
-  # from the root workspace (the Dockerfile builds this mini-workspace).
-  # Intentional divergence from the root lock shows up as separate PRs here.
-  - package-ecosystem: cargo
-    directory: /deploy/companion-self-host/container-workspace
-    schedule:
-      interval: monthly
-    open-pull-requests-limit: 3
-    groups:
-      container-minor-patch:
-        update-types: [minor, patch]
+  # Note: deploy/companion-self-host/container-workspace uses Cargo.container.toml
+  # (deliberately not named Cargo.toml so root Cargo does not treat it as a nested
+  # workspace, and its members live at /crates/{aokie-protocol,aokie-realtime}).
+  # Dependabot's cargo ecosystem requires a Cargo.toml in the target directory, so
+  # container-workspace/Cargo.lock is kept in sync and audited via
+  # scripts/check-container-lock.sh and .github/workflows/selfhost-smoke.yml.
 
   # Companion React/TypeScript app.
   - package-ecosystem: npm

@@ -688,7 +688,11 @@ fn copy_locked_verified(
     if copied != len {
         return Err(format!("short package copy for {:?}", source));
     }
-    let actual = format!("{:x}", hasher.finalize());
+    let actual: String = hasher
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
     if !expected_sha256.eq_ignore_ascii_case(&actual) {
         return Err(format!(
             "package digest mismatch for {:?}: expected {}, got {}",
@@ -857,7 +861,10 @@ fn run_install(job: &DriverJob, job_path: &Path) -> Result<(), String> {
                     .to_string(),
             );
         }
-        let rendered_hash = format!("{:x}", Sha256::digest(expected.as_bytes()));
+        let rendered_hash: String = Sha256::digest(expected.as_bytes())
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
         if !rendered_hash.eq_ignore_ascii_case(&job.inf_sha256) {
             return Err(
                 "managed-beta INF digest does not match the helper-rendered package; refusing"

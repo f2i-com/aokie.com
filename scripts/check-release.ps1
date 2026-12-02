@@ -125,16 +125,16 @@ if ($Fmt) {
 if ($Msrv) {
     # rust-version pins live in the shipping crates' Cargo.tomls; compiling
     # WITH that toolchain is what detects an accidental MSRV increase.
-    Invoke-Gate 'MSRV: plugin (cargo +1.88.0, shipping combo)' $repo {
-        cargo +1.88.0 check --locked -p aokie-plugin --features voice,managed-beta-driver
+    Invoke-Gate 'MSRV: plugin (cargo +1.90.0, shipping combo)' $repo {
+        cargo +1.90.0 check --locked -p aokie-plugin --features voice,managed-beta-driver
     }
     Invoke-Gate 'MSRV: dongle + signer' $repo {
-        cargo +1.88.0 check --locked -p package-signer
+        cargo +1.90.0 check --locked -p package-signer
         if ($LASTEXITCODE -ne 0) { throw 'MSRV check failed' }
-        cargo +1.88.0 check --locked -p aokie-dongle --features managed-beta-driver --bins
+        cargo +1.90.0 check --locked -p aokie-dongle --features managed-beta-driver --bins
     }
 } else {
-    Write-Host "(skipped: MSRV compile - pass -Msrv to include; requires 'rustup toolchain install 1.88.0')" -ForegroundColor Yellow
+    Write-Host "(skipped: MSRV compile - pass -Msrv to include; requires 'rustup toolchain install 1.90.0')" -ForegroundColor Yellow
 }
 if ($AndroidTarget) {
     Invoke-Gate 'companion: Android target check' $repo {

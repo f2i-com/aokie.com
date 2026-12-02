@@ -211,7 +211,7 @@ install the Aokie Receptionist starter and connect OAIY to that app; the
 
 You need Windows 10/11 x64 with:
 
-- Rust 1.88 or later (MSVC toolchain) and the Visual Studio 2022 C++ build tools.
+- Rust 1.90 or later (MSVC toolchain) and the Visual Studio 2022 C++ build tools.
 - LLVM, for `bindgen`: `.cargo/config.toml` points `LIBCLANG_PATH` at
   `C:\Program Files\LLVM\bin`.
 - Node.js 22 for the Companion app and the screen checks.

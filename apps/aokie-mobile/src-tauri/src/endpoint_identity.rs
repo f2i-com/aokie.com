@@ -256,7 +256,10 @@ pub(crate) mod credential_parts {
         if parts.len() > MAX_PARTS {
             return Err("value is too large for Windows Credential Manager".into());
         }
-        let sha256 = format!("{:x}", Sha256::digest(value.as_bytes()));
+        let sha256: String = Sha256::digest(value.as_bytes())
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
         let generation = sha256[..12].to_owned();
         Ok(Layout::Parts {
             manifest: format!("{MANIFEST_PREFIX}{generation}:{}:{sha256}", parts.len()),
@@ -295,9 +298,11 @@ pub(crate) mod credential_parts {
     /// absent value.
     pub(crate) fn join(manifest: &Manifest, parts: &[String]) -> Result<String, String> {
         let joined = parts.concat();
-        if parts.len() != manifest.count
-            || format!("{:x}", Sha256::digest(joined.as_bytes())) != manifest.sha256
-        {
+        let actual_sha256: String = Sha256::digest(joined.as_bytes())
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        if parts.len() != manifest.count || actual_sha256 != manifest.sha256 {
             return Err("Credential Manager value parts do not match their manifest".into());
         }
         Ok(joined)

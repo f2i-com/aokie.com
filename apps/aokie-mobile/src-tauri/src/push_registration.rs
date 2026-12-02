@@ -248,7 +248,12 @@ fn registration_marker(token_fingerprint: &str, binding: &str) -> String {
     digest.update(token_fingerprint.as_bytes());
     digest.update(b"\0");
     digest.update(binding.as_bytes());
-    format!("v2:{:x}", digest.finalize())
+    let hex: String = digest
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    format!("v2:{hex}")
 }
 
 fn endpoint_route(oauth_device_id: &str, kind: NativePushKind) -> Result<String, String> {
@@ -326,7 +331,10 @@ fn validate_safe_id(value: &str, label: &str) -> Result<(), String> {
 }
 
 fn token_fingerprint(token: &str) -> String {
-    format!("{:x}", Sha256::digest(token.as_bytes()))
+    Sha256::digest(token.as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
 }
 
 fn valid_db_timestamp(value: &str) -> bool {

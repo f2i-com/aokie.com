@@ -503,8 +503,11 @@ fn pairing_account(binding: &PersistedDesktopPairing) -> String {
 }
 
 fn pairing_account_for(profile_id: &str) -> String {
-    let digest = Sha256::digest(profile_id.as_bytes());
-    format!("aokie-desktop-pairing-v1:{digest:x}")
+    let digest: String = Sha256::digest(profile_id.as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    format!("aokie-desktop-pairing-v1:{digest}")
 }
 
 /// Delete the Desktop pairing a forgotten server profile left behind.
