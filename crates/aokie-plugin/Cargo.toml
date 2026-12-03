@@ -75,7 +75,7 @@ aokie-winbt = { path = "../aokie-winbt" }
 # copies under docs/contracts/).
 aokie-realtime = { path = "../aokie-realtime" }
 axum = "0.8"
-jsonschema = "0.30"
+jsonschema = "0.52"
 tempfile = "3"
 
 [[example]]
