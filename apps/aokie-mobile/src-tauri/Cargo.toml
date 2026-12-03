@@ -53,7 +53,7 @@ tokio-tungstenite = { version = "0.30.0", default-features = false, features = [
 url = "2.5"
 
 [target.'cfg(target_os = "android")'.dependencies]
-jni = "0.21"
+jni = "0.22"
 libwebrtc = "=0.3.52"
 # The certificate verifier behind reqwest's `rustls` feature. It needs the Android Context before
 # its first handshake (see `native_init.rs`) and is built on jni 0.22, while Tauri, wry and
