@@ -339,7 +339,19 @@ pub(super) fn run_reply_rounds(
             // everything else parks for the main control loop.
             while let Ok(ctl) = control_rx.try_recv() {
                 match ctl {
-                    RadioControl::Hangup { op } => {
+                    // Accepted for a call that is no longer this one: refused,
+                    // and this reply goes on.
+                    RadioControl::Hangup { op, call_id }
+                        if accepted_for_another_call(call_id.as_deref(), &*tracker) =>
+                    {
+                        emit_control_refused(outbox, sink, call_id.as_deref(), "call.hangup", op.as_deref());
+                    }
+                    RadioControl::Reject { op, call_id }
+                        if accepted_for_another_call(call_id.as_deref(), &*tracker) =>
+                    {
+                        emit_control_refused(outbox, sink, call_id.as_deref(), "call.reject", op.as_deref());
+                    }
+                    RadioControl::Hangup { op, .. } => {
                         tracker.note_intent(
                         crate::call_session::TerminationIntent::OperatorHangup,
                     );
@@ -357,7 +369,7 @@ pub(super) fn run_reply_rounds(
                         }
                         operator_ended = true; // record only what played, not "caller interrupted"
                     }
-                    RadioControl::Reject { op } => {
+                    RadioControl::Reject { op, .. } => {
                         tracker.note_intent(
                         crate::call_session::TerminationIntent::OperatorReject,
                     );
@@ -485,6 +497,7 @@ pub(super) fn run_reply_rounds(
                     let mut probe = ControlProbe::new(
                         &control_rx,
                         &mut *pending_controls,
+                        tracker.call_id(),
                     );
                     let (aec_ref, brms) = if barge_in {
                         (aec.as_mut(), Some(barge_rms))
@@ -1890,7 +1903,7 @@ pub(super) fn run_reply_rounds(
             {
                 let sr_now = bt.get_sample_rate();
                 let mut probe =
-                    ControlProbe::new(&control_rx, &mut *pending_controls);
+                    ControlProbe::new(&control_rx, &mut *pending_controls, tracker.call_id());
                 let (aec_ref, brms) = if barge_in {
                     (aec.as_mut(), Some(barge_rms))
                 } else {
@@ -2027,7 +2040,7 @@ pub(super) fn run_reply_rounds(
                 );
                 let sr_now = bt.get_sample_rate();
                 let mut fprobe =
-                    ControlProbe::new(&control_rx, &mut *pending_controls);
+                    ControlProbe::new(&control_rx, &mut *pending_controls, tracker.call_id());
                 let (aec_ref, brms) = if barge_in {
                     (aec.as_mut(), Some(barge_rms))
                 } else {
@@ -2100,6 +2113,7 @@ pub(super) fn run_reply_rounds(
                     let mut sprobe = ControlProbe::new(
                         &control_rx,
                         &mut *pending_controls,
+                        tracker.call_id(),
                     );
                     let (aec_s, brms_s) = if barge_in {
                         (aec.as_mut(), Some(barge_rms))
@@ -2167,7 +2181,7 @@ pub(super) fn run_reply_rounds(
         {
             let sr_now = bt.get_sample_rate();
             let mut hprobe =
-                ControlProbe::new(&control_rx, &mut *pending_controls);
+                ControlProbe::new(&control_rx, &mut *pending_controls, tracker.call_id());
             let (aec_ref, brms) = if barge_in {
                 (aec.as_mut(), Some(barge_rms))
             } else {

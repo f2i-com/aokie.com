@@ -701,7 +701,7 @@ pub(super) fn speak_announcement(
     voice: LineVoice<'_>,
     call_id: &str,
 ) -> Option<CancelAction> {
-    let mut probe = ControlProbe::new(control_rx, pending_controls);
+    let mut probe = ControlProbe::new(control_rx, pending_controls, Some(call_id).filter(|id| *id != "radio"));
     let _ = say_fixed_line(
         bt,
         synth,
@@ -823,16 +823,24 @@ pub(super) fn perform_cancel_action(
     outbox: OutboxRef<'_>,
     sink: &mut dyn Sink,
 ) {
+    let (verb, op, call_id) = match &action {
+        CancelAction::Hangup { op, call_id } => ("call.hangup", op, call_id),
+        CancelAction::Reject { op, call_id } => ("call.reject", op, call_id),
+    };
+    if accepted_for_another_call(call_id.as_deref(), tracker) {
+        emit_control_refused(outbox, sink, call_id.as_deref(), verb, op.as_deref());
+        return;
+    }
     bt.flush_tx_audio();
     match action {
-        CancelAction::Hangup { op } => {
+        CancelAction::Hangup { op, .. } => {
             tracker.note_intent(crate::call_session::TerminationIntent::OperatorHangup);
             if let Err(e) = bt.hangup() {
                 eprintln!("[aokie-plugin] mid-playback hangup failed: {e}");
                 emit_control_failed(outbox, sink, tracker, "call.hangup", op.as_deref(), &e);
             }
         }
-        CancelAction::Reject { op } => {
+        CancelAction::Reject { op, .. } => {
             tracker.note_intent(crate::call_session::TerminationIntent::OperatorReject);
             if let Err(e) = bt.reject_call() {
                 eprintln!("[aokie-plugin] mid-playback reject failed: {e}");

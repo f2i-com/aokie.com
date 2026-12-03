@@ -33,7 +33,7 @@ default-members = [
 ]
 
 [workspace.package]
-version = "0.0.6"
+version = "0.0.7"
 edition = "2021"
 # MSRV (audit AK-19) — verified with cargo +1.90.0 check on the shipping crates
 # (bumped from 1.88 for rusqlite 0.43 / libsqlite3-sys 0.40, fixing RUSTSEC-2026-0459);
@@ -54,6 +54,3 @@ glib = { path = "vendor/glib" }
 # wry 0.57.0 with its Android main-thread message pump made panic-free: a late answer there aborts the app
 # process (see vendor/README.md).
 wry = { path = "vendor/wry-0.57.0-patched" }
-# webrtc-sys-build 0.3.19 (libwebrtc's build helper, the latest) on zip 9: zip 0.6's extract is RUSTSEC-2026-0367,
-# -0368 and -0369 (see vendor/README.md).
-webrtc-sys-build = { path = "vendor/webrtc-sys-build-0.3.19-patched" }

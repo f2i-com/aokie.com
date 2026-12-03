@@ -108,6 +108,30 @@ IPv6 address, and every relay port is routed without port translation. Set
 the IPv6 port declarations and AAAA records rather than advertising a broken
 path.
 
+### Updating
+
+The gateway's image keeps its name from one version to the next, and
+`docker compose up -d` builds it only when it is missing, so after a `git pull`
+alone the old gateway goes on running. Build it again, then recreate the
+containers, so each also reads the scripts and settings it mounts from this
+folder as they now are:
+
+```sh
+git pull
+docker compose --env-file .env config --quiet
+docker compose --env-file .env build --pull gateway
+docker compose --env-file .env up -d --force-recreate
+docker compose --env-file .env ps
+```
+
+Recreating coturn ends the calls relayed through it, so update between calls.
+Then check the secrets' owners and modes against the list under Public
+deployment: a later version may read a file as another user. `/version` names
+the protocol the gateway speaks, not Aokie's release. To see that the gateway
+runs the image just built, `docker compose --env-file .env images gateway`
+gives its image ID, and `docker image inspect --format '{{.Created}}'` with that
+ID says when it was built.
+
 ## Loopback development without public DNS
 
 The local file publishes only loopback `ws://127.0.0.1:18788/v2/realtime` and
@@ -126,8 +150,10 @@ ports beyond loopback or set `TURN_ALLOW_PRIVATE_PEERS=1` in public.
 
 ## Admission issuer contract
 
-The trusted FormLogic/custom auth service reads the same bytes as
-`secrets/admission-hmac.txt`, after it authenticates the requester and verifies
+The trusted FormLogic/custom auth service uses the same secret as the gateway:
+the text of `secrets/admission-hmac.txt` without its trailing line break (CR
+and LF), as `examples/mint_credentials.py` reads it and the gateway's
+entrypoint does. It does so after it authenticates the requester and verifies
 that the device/desktop is authorized for that app. It creates compact UTF-8
 JSON with exact camel-case identity and peer-policy claims (shown formatted
 below for readability). A mobile admission binds its endpoint holder to one
@@ -201,7 +227,9 @@ same fields. Grant `consult` only when both deployed endpoints support it.
 
 ## Expiring TURN REST credentials
 
-The trusted issuer also reads the same bytes as `secrets/turn-rest.txt`. After
+The trusted issuer also uses the text of `secrets/turn-rest.txt` without its
+trailing line break, as coturn's entrypoint does (that entrypoint refuses a
+file saved with CRLF). After
 authorization it chooses an expiry that outlasts the longest call it expects:
 12 hours is the reference default and 24 hours the maximum the Aokie endpoints
 accept. coturn checks the timestamp in the username on every authenticated
