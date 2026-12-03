@@ -60,7 +60,7 @@ fn assert_valid(encoded: &str) -> Value {
     let value: Value = serde_json::from_str(encoded).expect("fixture is JSON");
     let errors: Vec<_> = validator()
         .iter_errors(&value)
-        .map(|error| format!("{error} at {}", error.instance_path))
+        .map(|error| format!("{error} at {}", error.instance_path()))
         .collect();
     assert!(
         errors.is_empty(),

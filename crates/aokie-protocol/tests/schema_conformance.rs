@@ -17,7 +17,7 @@ fn assert_schema_valid(instance: &Value) {
     let validator = validator();
     let errors: Vec<_> = validator
         .iter_errors(instance)
-        .map(|error| format!("{error} at {}", error.instance_path))
+        .map(|error| format!("{error} at {}", error.instance_path()))
         .collect();
     assert!(
         errors.is_empty(),

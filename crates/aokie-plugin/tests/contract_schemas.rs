@@ -38,7 +38,7 @@ fn assert_valid(validator: &jsonschema::Validator, instance: &Value, what: &str)
     if !validator.is_valid(instance) {
         let errors: Vec<String> = validator
             .iter_errors(instance)
-            .map(|e| format!("{} at {}", e, e.instance_path))
+            .map(|e| format!("{} at {}", e, e.instance_path()))
             .collect();
         panic!(
             "{what} failed schema validation:\n{}\ninstance: {instance:#}",
