@@ -12,7 +12,7 @@ use aokie_protocol::v2::{
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
 use ed25519_dalek::{Signer, SigningKey};
-use rand::{rngs::OsRng, RngCore};
+use rand::{rngs::SysRng, TryRng};
 use serde::{Deserialize, Serialize};
 use tauri::AppHandle;
 
@@ -173,7 +173,7 @@ async fn load_or_create_in(store: &impl IdentityStore) -> Result<EndpointIdentit
     }
 
     let mut secret = [0_u8; 32];
-    OsRng.fill_bytes(&mut secret);
+    SysRng.try_fill_bytes(&mut secret).expect("OS RNG failed");
     let signing_key = SigningKey::from_bytes(&secret);
     let identity = EndpointIdentity::from_secret(signing_key.to_bytes())?;
     let persisted = PersistedIdentity {

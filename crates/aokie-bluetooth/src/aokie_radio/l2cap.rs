@@ -2986,7 +2986,7 @@ mod tests {
         // packet from the controller (or a peer sending garbage) must
         // never panic our parsers.
         use rand::rngs::StdRng;
-        use rand::{RngCore, SeedableRng};
+        use rand::{Rng, SeedableRng};
         let mut rng = StdRng::seed_from_u64(0x1ca9_1ca9_1ca9_1ca9);
         for _ in 0..5_000 {
             let len = (rng.next_u32() % 1024) as usize;

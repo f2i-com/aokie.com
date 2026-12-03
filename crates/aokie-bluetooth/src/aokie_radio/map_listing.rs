@@ -449,7 +449,7 @@ mod tests {
         // XML or random bytes (including invalid UTF-8) must never
         // panic the parser.
         use rand::rngs::StdRng;
-        use rand::{RngCore, SeedableRng};
+        use rand::{Rng, SeedableRng};
         let mut rng = StdRng::seed_from_u64(0x4d41_504c_5354_4742);
         for _ in 0..3_000 {
             let len = (rng.next_u32() % 512) as usize;

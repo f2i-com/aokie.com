@@ -3251,7 +3251,7 @@ mod tests {
         // (bytes that almost-look-like RFCOMM but fail length checks
         // / FCS validation) must surface as Err, not a panic.
         use rand::rngs::StdRng;
-        use rand::{RngCore, SeedableRng};
+        use rand::{Rng, SeedableRng};
         let mut rng = StdRng::seed_from_u64(0xc0ff_eec0_ffee_c0ff);
         for _ in 0..5_000 {
             let len = (rng.next_u32() % 512) as usize;

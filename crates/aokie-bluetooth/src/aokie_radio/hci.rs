@@ -1684,7 +1684,7 @@ mod tests {
         // a malformed event from the controller (or a misaligned
         // accumulator) must surface as Err, never a panic.
         use rand::rngs::StdRng;
-        use rand::{RngCore, SeedableRng};
+        use rand::{Rng, SeedableRng};
         let mut rng = StdRng::seed_from_u64(0x4843_4900_4843_4900);
         for _ in 0..5_000 {
             let len = (rng.next_u32() % 512) as usize;
@@ -1702,7 +1702,7 @@ mod tests {
         // parse_event_params dispatches on the event code (u8); make
         // sure every code × random-payload combo stays panic-free.
         use rand::rngs::StdRng;
-        use rand::{RngCore, SeedableRng};
+        use rand::{Rng, SeedableRng};
         let mut rng = StdRng::seed_from_u64(0xdead_beef_cafe_babe);
         for _ in 0..5_000 {
             let event_code = (rng.next_u32() & 0xff) as u8;
@@ -1718,7 +1718,7 @@ mod tests {
         // parse_command_complete also looks up an opcode — random
         // bytes must not crash regardless of expected_opcode.
         use rand::rngs::StdRng;
-        use rand::{RngCore, SeedableRng};
+        use rand::{Rng, SeedableRng};
         let mut rng = StdRng::seed_from_u64(0xc0de_b00c_b00c_c0de);
         for _ in 0..2_000 {
             let len = (rng.next_u32() % 128) as usize;
@@ -1734,7 +1734,7 @@ mod tests {
         // parse_bd_addr (string → 6 bytes) is also user-facing in
         // a few command paths; arbitrary strings must Err, not panic.
         use rand::rngs::StdRng;
-        use rand::{RngCore, SeedableRng};
+        use rand::{Rng, SeedableRng};
         let mut rng = StdRng::seed_from_u64(0xadde_baad_adde_baad);
         for _ in 0..1_000 {
             let len = (rng.next_u32() % 32) as usize;

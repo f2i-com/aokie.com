@@ -12,7 +12,7 @@ use std::sync::Arc;
 use aokie_protocol::v2::EndpointPublicKey;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
-use rand::{rngs::OsRng, RngCore};
+use rand::{rngs::SysRng, TryRng};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -582,7 +582,7 @@ fn safe_id(field: &str, value: &str) -> Result<(), String> {
 
 fn random_id(prefix: &str) -> String {
     let mut value = [0_u8; 16];
-    OsRng.fill_bytes(&mut value);
+    SysRng.try_fill_bytes(&mut value).expect("OS RNG failed");
     format!("{prefix}_{}", URL_SAFE_NO_PAD.encode(value))
 }
 

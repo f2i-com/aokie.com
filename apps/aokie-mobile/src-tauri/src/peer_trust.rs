@@ -7,7 +7,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use rand::{rngs::OsRng, RngCore};
+use rand::{rngs::SysRng, TryRng};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tauri::{AppHandle, Emitter, State};
@@ -283,7 +283,7 @@ fn pin_account(profile_id: &str) -> String {
 
 fn random_id(prefix: &str) -> String {
     let mut random = [0_u8; 16];
-    OsRng.fill_bytes(&mut random);
+    SysRng.try_fill_bytes(&mut random).expect("OS RNG failed");
     format!("{prefix}_{}", hex(&random))
 }
 

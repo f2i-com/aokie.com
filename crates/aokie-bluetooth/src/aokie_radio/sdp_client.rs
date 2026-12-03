@@ -635,7 +635,7 @@ mod tests {
         // a continuation state — both lengths can lie. Random input
         // must surface as Err, not a panic.
         use rand::rngs::StdRng;
-        use rand::{RngCore, SeedableRng};
+        use rand::{Rng, SeedableRng};
         let mut rng = StdRng::seed_from_u64(0x5344_5043_4c49_454e);
         for _ in 0..5_000 {
             let len = (rng.next_u32() % 1024) as usize;

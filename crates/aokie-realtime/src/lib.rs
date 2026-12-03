@@ -463,7 +463,7 @@ struct AuthorityInvalidation {
 impl AuthorityInvalidation {
     fn dispatch(self) {
         for (peer, encoded) in self.rejections {
-            let _ = peer.tx.try_send(Message::Text(encoded));
+            let _ = peer.tx.try_send(Message::Text(encoded.into()));
         }
         for peer in self.mobiles {
             peer.fence();
@@ -609,7 +609,7 @@ impl Gateway {
             return Err("gateway mobile capacity is exhausted".into());
         }
         for frame in frames {
-            if peer.tx.try_send(Message::Text(frame)).is_err() {
+            if peer.tx.try_send(Message::Text(frame.into())).is_err() {
                 return Err("mobile initial state channel is unavailable".into());
             }
         }
@@ -913,7 +913,7 @@ impl Gateway {
                         _ = timeout_cancelled => {}
                     }
                 });
-                if peer.tx.try_send(Message::Text(message)).is_err() {
+                if peer.tx.try_send(Message::Text(message.into())).is_err() {
                     self.reject_pending(
                         &admission.app_id,
                         &command_id,
@@ -1010,7 +1010,7 @@ impl Gateway {
     }
 
     async fn send_mobile(&self, app_id: &str, device_id: &str, peer: Peer, encoded: String) {
-        if peer.tx.try_send(Message::Text(encoded)).is_ok() {
+        if peer.tx.try_send(Message::Text(encoded.into())).is_ok() {
             return;
         }
         let mut apps = self.inner.apps.lock().await;
@@ -1033,7 +1033,7 @@ impl Gateway {
             .into_iter()
             .filter_map(|(device_id, peer)| {
                 peer.tx
-                    .try_send(Message::Text(encoded.clone()))
+                    .try_send(Message::Text(encoded.clone().into()))
                     .err()
                     .map(|_| (device_id, peer.connection_id))
             })
@@ -2814,7 +2814,7 @@ mod tests {
             .unwrap();
         assert_eq!(receive_json(&mut mobile_rx).await["kind"], "sync_ready");
         for _ in 0..OUTBOUND_CAPACITY {
-            mobile_tx.try_send(Message::Ping(Vec::new())).unwrap();
+            mobile_tx.try_send(Message::Ping(Vec::new().into())).unwrap();
         }
         gateway
             .publish_snapshot(
@@ -2853,7 +2853,7 @@ mod tests {
             .unwrap();
         assert_eq!(receive_json(&mut mobile_rx).await["kind"], "sync_ready");
         for _ in 0..OUTBOUND_CAPACITY {
-            mobile_tx.try_send(Message::Ping(Vec::new())).unwrap();
+            mobile_tx.try_send(Message::Ping(Vec::new().into())).unwrap();
         }
         gateway
             .handle_mobile_command(

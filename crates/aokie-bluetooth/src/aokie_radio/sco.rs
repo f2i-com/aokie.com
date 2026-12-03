@@ -512,7 +512,7 @@ mod tests {
         // SCO packets stream off WinUSB; an out-of-sync accumulator
         // can hand the parser arbitrary bytes. Must never panic.
         use rand::rngs::StdRng;
-        use rand::{RngCore, SeedableRng};
+        use rand::{Rng, SeedableRng};
         let mut rng = StdRng::seed_from_u64(0x5343_4f53_4f53_434f);
         for _ in 0..5_000 {
             let len = (rng.next_u32() % 256) as usize;

@@ -957,7 +957,7 @@ mod tests {
         // surface as Err, never a panic — at runtime we feed this
         // straight from the wire.
         use rand::rngs::StdRng;
-        use rand::{RngCore, SeedableRng};
+        use rand::{Rng, SeedableRng};
         let mut rng = StdRng::seed_from_u64(0x0bec_0bec_0bec_0bec);
         for _ in 0..5_000 {
             let len = (rng.next_u32() % 1024) as usize;
@@ -975,7 +975,7 @@ mod tests {
         // /u32) and the most length math. Random bytes must always
         // resolve to Ok or Err.
         use rand::rngs::StdRng;
-        use rand::{RngCore, SeedableRng};
+        use rand::{Rng, SeedableRng};
         let mut rng = StdRng::seed_from_u64(0xdead_b0de_dead_b0de);
         for _ in 0..5_000 {
             let len = (rng.next_u32() % 256) as usize;

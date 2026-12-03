@@ -457,7 +457,7 @@ END:VCARD\r\n";
         // vCard parsing handles QP/Base64/UTF-16 — plenty of decode
         // paths. Random ASCII strings must never crash.
         use rand::rngs::StdRng;
-        use rand::{RngCore, SeedableRng};
+        use rand::{Rng, SeedableRng};
         let mut rng = StdRng::seed_from_u64(0x5643_4152_4400_5643);
         for _ in 0..3_000 {
             let len = (rng.next_u32() % 1024) as usize;
@@ -480,7 +480,7 @@ END:VCARD\r\n";
         // the actual structured parsing paths that random ASCII
         // mostly skips.
         use rand::rngs::StdRng;
-        use rand::{RngCore, SeedableRng};
+        use rand::{Rng, SeedableRng};
         let template = "BEGIN:VCARD\r\nVERSION:2.1\r\nN:Smith;John\r\n\
 FN:John Smith\r\nTEL;TYPE=CELL:+15551234567\r\n\
 EMAIL:john@example.com\r\nEND:VCARD\r\n";

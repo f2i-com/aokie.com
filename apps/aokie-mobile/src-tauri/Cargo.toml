@@ -42,7 +42,7 @@ serde_json = { version = "1", features = ["preserve_order"] }
 base64 = "0.23"
 ed25519-dalek = { version = "3", features = ["signature"] }
 sha2 = "0.11"
-rand = "0.8"
+rand = "0.10"
 aokie-protocol = { path = "../../../crates/aokie-protocol" }
 aokie-media = { path = "../../../crates/aokie-media" }
 chrono = { version = "0.4", features = ["serde"] }

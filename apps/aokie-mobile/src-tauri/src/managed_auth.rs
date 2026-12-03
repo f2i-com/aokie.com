@@ -13,7 +13,7 @@ use aokie_media::IceServerConfig;
 use aokie_protocol::v2::Grant;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
-use rand::{rngs::OsRng, RngCore};
+use rand::{rngs::SysRng, TryRng};
 use reqwest::header::{ACCEPT, CONTENT_TYPE};
 use reqwest::redirect::Policy;
 use reqwest::{Method, StatusCode};
@@ -2126,7 +2126,7 @@ fn validate_id(value: &str, label: &str) -> Result<(), String> {
 
 fn random_base64url(length: usize) -> String {
     let mut bytes = vec![0_u8; length];
-    OsRng.fill_bytes(&mut bytes);
+    SysRng.try_fill_bytes(&mut bytes).expect("OS RNG failed");
     URL_SAFE_NO_PAD.encode(bytes)
 }
 

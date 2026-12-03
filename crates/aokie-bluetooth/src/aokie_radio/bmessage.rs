@@ -746,7 +746,7 @@ BEGIN:BBODY\r\nBEGIN:MSG\r\nx\r\nEND:MSG\r\nEND:BBODY\r\nEND:BENV\r\nEND:BMSG\r\
         // tolerates malformed input from real phones), so it must
         // never panic regardless of what bytes it sees.
         use rand::rngs::StdRng;
-        use rand::{RngCore, SeedableRng};
+        use rand::{Rng, SeedableRng};
         let mut rng = StdRng::seed_from_u64(0xbeef_beef_beef_beef);
         for _ in 0..5_000 {
             let len = (rng.next_u32() % 512) as usize;
@@ -763,7 +763,7 @@ BEGIN:BBODY\r\nBEGIN:MSG\r\nx\r\nEND:MSG\r\nEND:BBODY\r\nEND:BENV\r\nEND:BMSG\r\
         // length/header bugs that pure-random fuzzing rarely hits
         // because random bytes almost never form a valid framing.
         use rand::rngs::StdRng;
-        use rand::{RngCore, SeedableRng};
+        use rand::{Rng, SeedableRng};
         let template = b"BEGIN:BMSG\r\nSTATUS:UNREAD\r\nTYPE:SMS_GSM\r\n\
 FOLDER:telecom/msg/inbox\r\n\
 BEGIN:VCARD\r\nVERSION:2.1\r\nN:Foo\r\nTEL:+15551234567\r\nEND:VCARD\r\n\

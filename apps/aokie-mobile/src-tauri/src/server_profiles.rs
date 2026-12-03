@@ -10,7 +10,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
-use rand::{rngs::OsRng, RngCore};
+use rand::{rngs::SysRng, TryRng};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tauri::{AppHandle, State};
@@ -671,7 +671,7 @@ fn validate_id(value: &str, label: &str) -> Result<(), String> {
 
 fn random_base64url(length: usize) -> String {
     let mut bytes = vec![0_u8; length];
-    OsRng.fill_bytes(&mut bytes);
+    SysRng.try_fill_bytes(&mut bytes).expect("OS RNG failed");
     URL_SAFE_NO_PAD.encode(bytes)
 }
 

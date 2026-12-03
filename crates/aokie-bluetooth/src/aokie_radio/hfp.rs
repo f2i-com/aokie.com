@@ -2731,7 +2731,7 @@ mod tests {
         // the parser. parse_ag_results returns Result so it's
         // allowed to Err.
         use rand::rngs::StdRng;
-        use rand::{RngCore, SeedableRng};
+        use rand::{Rng, SeedableRng};
         let mut rng = StdRng::seed_from_u64(0x4846_5046_5550_5346);
         for _ in 0..5_000 {
             let len = (rng.next_u32() % 256) as usize;

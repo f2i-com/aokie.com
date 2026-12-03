@@ -964,7 +964,7 @@ mod tests {
         // body is XML-shaped but real MAP servers are lax about it.
         // Random bytes (and invalid UTF-8) must never crash us.
         use rand::rngs::StdRng;
-        use rand::{RngCore, SeedableRng};
+        use rand::{Rng, SeedableRng};
         let mut rng = StdRng::seed_from_u64(0x4e4d_535f_465a_5a31);
         for _ in 0..5_000 {
             let len = (rng.next_u32() % 512) as usize;

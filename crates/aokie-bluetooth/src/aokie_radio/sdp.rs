@@ -1209,7 +1209,7 @@ mod tests {
         // Random bytes must always resolve to Ok or Err — no panic
         // even on absurd nested sequence lengths.
         use rand::rngs::StdRng;
-        use rand::{RngCore, SeedableRng};
+        use rand::{Rng, SeedableRng};
         let mut rng = StdRng::seed_from_u64(0x5344_5044_4154_4145);
         for _ in 0..5_000 {
             let len = (rng.next_u32() % 512) as usize;
@@ -1224,7 +1224,7 @@ mod tests {
         // The server-side request parser accepts SDP PDUs from the
         // peer; malformed PDUs must surface as Err.
         use rand::rngs::StdRng;
-        use rand::{RngCore, SeedableRng};
+        use rand::{Rng, SeedableRng};
         let mut rng = StdRng::seed_from_u64(0x5344_5052_4551_3030);
         for _ in 0..5_000 {
             let len = (rng.next_u32() % 512) as usize;

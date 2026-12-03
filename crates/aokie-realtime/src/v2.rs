@@ -786,7 +786,7 @@ impl V2Peer {
 
     fn send(&self, encoded: String) -> Result<(), GatewayError> {
         self.tx
-            .try_send(Message::Text(encoded))
+            .try_send(Message::Text(encoded.into()))
             .map_err(|_| GatewayError::fatal("peer_unavailable", "peer queue is unavailable"))
     }
 
@@ -1078,7 +1078,7 @@ async fn handle_socket(gateway: Gateway, authenticated: AuthenticatedAdmission, 
             return;
         }
     };
-    if tx.try_send(Message::Text(encoded_challenge)).is_err() {
+    if tx.try_send(Message::Text(encoded_challenge.into())).is_err() {
         drain_writer(tx, writer_task).await;
         return;
     }
@@ -5162,7 +5162,7 @@ fn send_error(tx: &mpsc::Sender<Message>, error: &GatewayError, request_id: Opti
         "message":error.message,
         "requestId":request_id
     })) {
-        let _ = tx.try_send(Message::Text(encoded));
+        let _ = tx.try_send(Message::Text(encoded.into()));
     }
 }
 
@@ -7705,7 +7705,7 @@ mod tests {
         {
             let apps = gateway.inner.v2.apps.lock().await;
             let phone = &apps["app_a"].mobiles["device_a"];
-            while phone.tx.try_send(Message::Ping(vec![])).is_ok() {}
+            while phone.tx.try_send(Message::Ping(vec![].into())).is_ok() {}
         }
         let result = PluginEndCallerResultFrame {
             kind: "end_caller_result".into(),
@@ -8226,7 +8226,7 @@ mod tests {
     fn queue_backpressure_is_fail_closed() {
         let (peer, _rx) = peer("mobile", "nonce", vec![]);
         for _ in 0..OUTBOUND_CAPACITY {
-            peer.tx.try_send(Message::Ping(vec![])).unwrap();
+            peer.tx.try_send(Message::Ping(vec![].into())).unwrap();
         }
         assert!(peer.send("{}".into()).is_err());
     }
