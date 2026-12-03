@@ -16,6 +16,11 @@ updates:
     groups:
       workspace-minor-patch:
         update-types: [minor, patch]
+    ignore:
+      # apps/aokie-mobile intentionally keeps jni 0.21 alongside jni22 = 0.22
+      # because wry (vendor/wry-0.57.0-patched) and libwebrtc 0.3.52 pass jni 0.21 types.
+      - dependency-name: "jni"
+        update-types: ["version-update:semver-major"]
 
   # Note: deploy/companion-self-host/container-workspace uses Cargo.container.toml
   # (deliberately not named Cargo.toml so root Cargo does not treat it as a nested
