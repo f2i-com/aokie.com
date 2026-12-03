@@ -8,7 +8,7 @@ publish.workspace = true
 
 [dependencies]
 aokie-protocol = { path = "../aokie-protocol" }
-axum = { version = "0.7", features = ["ws"] }
+axum = { version = "0.8", features = ["ws"] }
 chrono = { workspace = true }
 futures-util = "0.3"
 serde = { workspace = true }

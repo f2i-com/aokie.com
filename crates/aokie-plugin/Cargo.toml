@@ -74,7 +74,7 @@ aokie-winbt = { path = "../aokie-winbt" }
 # mock lifecycle events against desktop-event.schema.json (local
 # copies under docs/contracts/).
 aokie-realtime = { path = "../aokie-realtime" }
-axum = "0.7"
+axum = "0.8"
 jsonschema = "0.30"
 tempfile = "3"
 
