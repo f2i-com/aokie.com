@@ -1125,10 +1125,17 @@ pub(super) fn run_loop(
         status
             .loop_phase
             .store(loop_phase::CALL_SETUP, Ordering::Relaxed);
-        // Flush a buffered incoming call once the caller id is known or the
-        // grace window elapses.
+        // Flush a buffered incoming call once the caller id is known (or
+        // confirmed withheld) or the grace window elapses (aligned with
+        // ANSWER_ID_WAIT so slow +CLIP phones don't fire empty `from: ""`).
         let flush_incoming = tracker.current().is_some_and(|s| {
-            s.incoming_pending() && (s.caller_id.is_some() || s.incoming_pending_ms() > 800)
+            let caller_id_known = !s.caller_id.as_deref().unwrap_or("").trim().is_empty();
+            should_flush_incoming(
+                s.incoming_pending(),
+                caller_id_known,
+                s.caller_withheld,
+                s.incoming_pending_ms(),
+            )
         });
         if flush_incoming {
             flush_incoming_if_pending(&mut tracker, outbox, sink);
@@ -1435,13 +1442,19 @@ pub(super) fn run_loop(
                     #[cfg(feature = "voice")]
                     let action = {
                         // A number that did not come with the RING is
-                        // asked for, once: the phone lists the call to us
-                        // with its number, or with none when it is hidden.
-                        if screen_policy.needs_ring_id()
-                            && !s.ring_id_asked
-                            && !s.caller_withheld
-                            && s.caller_id.as_deref().unwrap_or("").trim().is_empty()
-                        {
+                        // asked for, once: immediately when screening needs
+                        // it, or after RING_CLCC_FALLBACK_MS so slow +CLIP
+                        // phones still deliver caller ID before incoming
+                        // flushes.
+                        let caller_id_known =
+                            !s.caller_id.as_deref().unwrap_or("").trim().is_empty();
+                        if should_query_ring_caller_id(
+                            screen_policy.needs_ring_id(),
+                            s.ring_id_asked,
+                            s.caller_withheld,
+                            caller_id_known,
+                            s.ringing_for_ms(),
+                        ) {
                             s.ring_id_asked = true;
                             if let Err(e) = bt.query_calls() {
                                 eprintln!("[aokie-plugin] AT+CLCC for a ringing call's number could not be sent: {e}");

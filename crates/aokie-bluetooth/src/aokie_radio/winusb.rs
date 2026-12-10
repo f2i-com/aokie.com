@@ -1,5 +1,3 @@
-#![cfg(target_os = "windows")]
-
 use super::usb_hci::{sco_alt_setting_for_voice, SCO_ALT_SETTINGS_16_BIT, SCO_ALT_SETTINGS_8_BIT};
 use std::collections::VecDeque;
 use std::mem::{size_of, zeroed};

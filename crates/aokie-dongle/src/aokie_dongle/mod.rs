@@ -1,5 +1,3 @@
-#![cfg(target_os = "windows")]
-
 use std::mem::{size_of, zeroed};
 use std::path::{Path, PathBuf};
 use std::ptr::{null, null_mut};

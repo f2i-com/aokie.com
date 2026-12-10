@@ -50,7 +50,7 @@ pub fn protect(plain: &[u8]) -> Result<String, String> {
         CryptProtectData, CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB,
     };
     unsafe {
-        let mut input = CRYPT_INTEGER_BLOB {
+        let input = CRYPT_INTEGER_BLOB {
             cbData: plain.len() as u32,
             pbData: plain.as_ptr() as *mut u8,
         };
@@ -59,7 +59,7 @@ pub fn protect(plain: &[u8]) -> Result<String, String> {
             pbData: std::ptr::null_mut(),
         };
         if CryptProtectData(
-            &mut input,
+            &input,
             std::ptr::null(),
             std::ptr::null_mut(),
             std::ptr::null_mut(),
@@ -107,7 +107,7 @@ pub fn unprotect(stored: &str) -> Result<Vec<u8>, String> {
         .ok_or_else(|| "value is not DPAPI-sealed".to_string())?;
     let bytes = b64_decode(b64).ok_or_else(|| "sealed value base64 is corrupt".to_string())?;
     unsafe {
-        let mut input = CRYPT_INTEGER_BLOB {
+        let input = CRYPT_INTEGER_BLOB {
             cbData: bytes.len() as u32,
             pbData: bytes.as_ptr() as *mut u8,
         };
@@ -116,7 +116,7 @@ pub fn unprotect(stored: &str) -> Result<Vec<u8>, String> {
             pbData: std::ptr::null_mut(),
         };
         if CryptUnprotectData(
-            &mut input,
+            &input,
             std::ptr::null_mut(),
             std::ptr::null_mut(),
             std::ptr::null_mut(),
@@ -191,21 +191,20 @@ pub(crate) fn b64_decode(text: &str) -> Option<Vec<u8>> {
         return None;
     }
     let mut out = Vec::with_capacity(bytes.len() / 4 * 3);
-    for chunk in bytes.chunks(4) {
+    let total_chunks = bytes.len() / 4;
+    for (chunk_idx, chunk) in bytes.chunks(4).enumerate() {
+        let is_last = chunk_idx + 1 == total_chunks;
         let pad = chunk.iter().rev().take_while(|&&c| c == b'=').count();
-        if pad > 2 {
+        if pad > 2 || (pad > 0 && !is_last) {
+            return None;
+        }
+        // Padding is valid only in the trailing `pad` positions of the final chunk.
+        if chunk[..4 - pad].contains(&b'=') {
             return None;
         }
         let mut n: u32 = 0;
-        for (i, &c) in chunk.iter().enumerate() {
-            let v = if c == b'=' {
-                if i < 2 {
-                    return None;
-                }
-                0
-            } else {
-                val(c)?
-            };
+        for &c in chunk {
+            let v = if c == b'=' { 0 } else { val(c)? };
             n = (n << 6) | v;
         }
         out.push((n >> 16) as u8);
@@ -288,6 +287,13 @@ mod tests {
             let data: Vec<u8> = (0..len as u8).collect();
             let encoded = b64_encode(&data);
             assert_eq!(b64_decode(&encoded).unwrap(), data, "len {}", len);
+        }
+    }
+
+    #[test]
+    fn b64_decode_rejects_malformed_padding() {
+        for bad in ["====", "===A", "A=AA", "AB=C", "AA==AAAA", "AAA=AAAA", "A==="] {
+            assert!(b64_decode(bad).is_none(), "expected rejection for {bad:?}");
         }
     }
 }

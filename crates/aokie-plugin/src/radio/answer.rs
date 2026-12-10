@@ -3,6 +3,49 @@
 #[allow(unused_imports)]
 use super::*;
 
+/// Grace window for holding `aokie.call.incoming` while waiting for the
+/// phone's `+CLIP` / `AT+CLCC` caller ID. Aligned with `ANSWER_ID_WAIT`
+/// (1200 ms) so caller-lookup flows don't fire prematurely with an empty
+/// `from: ""` right before `+CLIP` arrives.
+pub(super) const INCOMING_FLUSH_WAIT_MS: u128 = 1_200;
+
+/// When an incoming call rings without a `+CLIP` caller ID, send a single
+/// best-effort `AT+CLCC` after this delay even if call screening doesn't
+/// require it, so phones that delay `+CLIP` still deliver the caller's number
+/// before `aokie.call.incoming` flushes.
+pub(super) const RING_CLCC_FALLBACK_MS: u128 = 350;
+
+/// Whether a buffered `aokie.call.incoming` event should flush now:
+/// immediately once the caller ID is known (or confirmed withheld), or once
+/// `INCOMING_FLUSH_WAIT_MS` elapses. Pure for tests.
+pub(super) fn should_flush_incoming(
+    incoming_pending: bool,
+    caller_id_known: bool,
+    caller_withheld: bool,
+    pending_ms: u128,
+) -> bool {
+    incoming_pending && (caller_id_known || caller_withheld || pending_ms >= INCOMING_FLUSH_WAIT_MS)
+}
+
+/// Whether to ask the phone for its current call list (`AT+CLCC`) while an
+/// incoming call is still ringing with no caller ID yet. Asked immediately
+/// when call screening needs the number (`needs_ring_id`), or after
+/// `RING_CLCC_FALLBACK_MS` otherwise so caller-lookup flows receive the number.
+/// Pure for tests.
+#[cfg_attr(not(feature = "voice"), allow(dead_code))]
+pub(super) fn should_query_ring_caller_id(
+    needs_ring_id: bool,
+    ring_id_asked: bool,
+    caller_withheld: bool,
+    caller_id_known: bool,
+    ringing_ms: u128,
+) -> bool {
+    !ring_id_asked
+        && !caller_withheld
+        && !caller_id_known
+        && (needs_ring_id || ringing_ms >= RING_CLCC_FALLBACK_MS)
+}
+
 /// Ring-time personalization window (user idea 2026-07-14): +CLIP rides the
 /// RING, so waiting a beat before auto-answering lets the caller id land and
 /// the personalize flow deliver its call-scoped overlay BEFORE the call is
@@ -227,4 +270,47 @@ pub(super) fn hold_greeting_for_overlay(
     cap: std::time::Duration,
 ) -> bool {
     !overlay_matches_call && caller_id_known && hold_elapsed < cap
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn incoming_flush_waits_for_answer_id_window_or_known_or_withheld() {
+        assert!(!should_flush_incoming(false, true, true, 5_000));
+        // Previously flushed at 800 ms before slow +CLIP arrived; now waits the full 1200 ms.
+        assert!(!should_flush_incoming(true, false, false, 801));
+        assert!(!should_flush_incoming(true, false, false, INCOMING_FLUSH_WAIT_MS - 1));
+        assert!(should_flush_incoming(true, false, false, INCOMING_FLUSH_WAIT_MS));
+        // Flushes immediately once caller ID arrives or caller is confirmed withheld.
+        assert!(should_flush_incoming(true, true, false, 0));
+        assert!(should_flush_incoming(true, false, true, 0));
+    }
+
+    #[test]
+    fn ring_clcc_queries_immediately_when_screening_or_after_fallback_delay() {
+        // Screening needs ring ID right away.
+        assert!(should_query_ring_caller_id(true, false, false, false, 0));
+        // Non-screening calls wait briefly for unsolicited +CLIP, then query AT+CLCC once.
+        assert!(!should_query_ring_caller_id(false, false, false, false, 100));
+        assert!(!should_query_ring_caller_id(
+            false,
+            false,
+            false,
+            false,
+            RING_CLCC_FALLBACK_MS - 1
+        ));
+        assert!(should_query_ring_caller_id(
+            false,
+            false,
+            false,
+            false,
+            RING_CLCC_FALLBACK_MS
+        ));
+        // Never re-query once asked, known, or confirmed withheld.
+        assert!(!should_query_ring_caller_id(true, true, false, false, 1_000));
+        assert!(!should_query_ring_caller_id(false, false, true, false, 1_000));
+        assert!(!should_query_ring_caller_id(false, false, false, true, 1_000));
+    }
 }

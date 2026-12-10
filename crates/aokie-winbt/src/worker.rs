@@ -29,6 +29,42 @@ struct SmsRequest {
 /// finish on its own (an op in flight ends within rfcomm's limits).
 const MESSAGING_STOP_WAIT: Duration = Duration::from_secs(2);
 
+/// RAII guard for a WinRT multithreaded apartment (MTA) on the current thread.
+/// Calls `RoUninitialize()` on drop if and only if `RoInitialize` succeeded
+/// (`S_OK` or `S_FALSE`), never when it failed (e.g. `RPC_E_CHANGED_MODE`).
+pub(crate) struct MtaApartmentGuard {
+    uninit: bool,
+}
+
+impl MtaApartmentGuard {
+    pub(crate) fn enter() -> Self {
+        use windows::Win32::System::WinRT::{RoInitialize, RO_INIT_TYPE};
+        let uninit = unsafe {
+            match RoInitialize(RO_INIT_TYPE(1)) {
+                Ok(()) => true,
+                // S_FALSE (0x0000_0001): thread was already in MTA, and WinRT
+                // still incremented the apartment init count so it must be paired
+                // with RoUninitialize on thread exit.
+                Err(e) if e.code().0 == 1 => true,
+                // RPC_E_CHANGED_MODE or any other error: apartment count was NOT
+                // incremented, so do not call RoUninitialize.
+                Err(_) => false,
+            }
+        };
+        Self { uninit }
+    }
+}
+
+impl Drop for MtaApartmentGuard {
+    fn drop(&mut self) {
+        if self.uninit {
+            unsafe {
+                windows::Win32::System::WinRT::RoUninitialize();
+            }
+        }
+    }
+}
+
 pub(crate) fn run(
     event_tx: Sender<BluetoothEvent>,
     audio_tx: Sender<AudioData>,
@@ -39,10 +75,7 @@ pub(crate) fn run(
     _confirm: PairingConfirmSlot,
 ) {
     // All WinRT objects live on this MTA thread.
-    unsafe {
-        use windows::Win32::System::WinRT::{RoInitialize, RO_INIT_TYPE};
-        let _ = RoInitialize(RO_INIT_TYPE(1));
-    }
+    let _mta = MtaApartmentGuard::enter();
 
     if !adapter_present() {
         let _ = event_tx.send(BluetoothEvent::Error(
@@ -258,10 +291,7 @@ fn run_messaging(
     shared: Arc<NativeShared>,
     requests: Receiver<SmsRequest>,
 ) {
-    unsafe {
-        use windows::Win32::System::WinRT::{RoInitialize, RO_INIT_TYPE};
-        let _ = RoInitialize(RO_INIT_TYPE(1));
-    }
+    let _mta = MtaApartmentGuard::enter();
     let mut map = MapLoop::new(event_tx, shared);
     loop {
         match requests.recv_timeout(Duration::from_millis(75)) {

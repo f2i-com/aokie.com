@@ -147,7 +147,7 @@ fn dpapi_protect(plain: &str) -> Result<String, String> {
         CryptProtectData, CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB,
     };
     unsafe {
-        let mut input = CRYPT_INTEGER_BLOB {
+        let input = CRYPT_INTEGER_BLOB {
             cbData: plain.len() as u32,
             pbData: plain.as_ptr() as *mut u8,
         };
@@ -156,7 +156,7 @@ fn dpapi_protect(plain: &str) -> Result<String, String> {
             pbData: std::ptr::null_mut(),
         };
         if CryptProtectData(
-            &mut input,
+            &input,
             std::ptr::null(),
             std::ptr::null_mut(),
             std::ptr::null_mut(),
@@ -182,7 +182,7 @@ fn dpapi_unprotect(b64: &str) -> Result<String, String> {
     };
     let bytes = b64_decode(b64).ok_or_else(|| "payload base64 is corrupt".to_string())?;
     unsafe {
-        let mut input = CRYPT_INTEGER_BLOB {
+        let input = CRYPT_INTEGER_BLOB {
             cbData: bytes.len() as u32,
             pbData: bytes.as_ptr() as *mut u8,
         };
@@ -191,7 +191,7 @@ fn dpapi_unprotect(b64: &str) -> Result<String, String> {
             pbData: std::ptr::null_mut(),
         };
         if CryptUnprotectData(
-            &mut input,
+            &input,
             std::ptr::null_mut(),
             std::ptr::null_mut(),
             std::ptr::null_mut(),
@@ -203,10 +203,10 @@ fn dpapi_unprotect(b64: &str) -> Result<String, String> {
         {
             return Err("DPAPI unprotect failed (different user context?)".to_string());
         }
-        let slice = std::slice::from_raw_parts(out.pbData, out.cbData as usize);
-        let plain = String::from_utf8_lossy(slice).into_owned();
+        let plain_bytes = std::slice::from_raw_parts(out.pbData, out.cbData as usize).to_vec();
         windows_sys::Win32::Foundation::LocalFree(out.pbData as *mut core::ffi::c_void);
-        Ok(plain)
+        String::from_utf8(plain_bytes)
+            .map_err(|_| "sealed payload is not text once opened".to_string())
     }
 }
 
@@ -296,12 +296,21 @@ fn b64_decode(text: &str) -> Option<Vec<u8>> {
         return None;
     }
     let mut out = Vec::with_capacity(bytes.len() / 4 * 3);
-    for chunk in bytes.chunks(4) {
-        let pad = chunk.iter().filter(|&&c| c == b'=').count();
+    let total_chunks = bytes.len() / 4;
+    for (chunk_idx, chunk) in bytes.chunks(4).enumerate() {
+        let is_last = chunk_idx + 1 == total_chunks;
+        let pad = chunk.iter().rev().take_while(|&&c| c == b'=').count();
+        if pad > 2 || (pad > 0 && !is_last) {
+            return None;
+        }
+        // Padding is valid only in the trailing `pad` positions of the final chunk.
+        if chunk[..4 - pad].contains(&b'=') {
+            return None;
+        }
         let mut n: u32 = 0;
-        for (i, &c) in chunk.iter().enumerate() {
+        for &c in chunk {
             let v = if c == b'=' { 0 } else { val(c)? };
-            n |= v << (18 - 6 * i);
+            n = (n << 6) | v;
         }
         out.push((n >> 16) as u8);
         if pad < 2 {
@@ -2200,5 +2209,13 @@ mod tests {
         let back: DesktopEvent = serde_json::from_str(&rows[0].payload_json).unwrap();
         assert_eq!(back, ev);
         assert_eq!(rows[0].target, TARGET_DESKTOP);
+    }
+
+    #[test]
+    fn outbox_b64_decode_rejects_malformed_padding() {
+        assert_eq!(b64_decode(&b64_encode(b"aokie")).as_deref(), Some(b"aokie".as_slice()));
+        for bad in ["", "====", "===A", "A=AA", "AB=C", "AA==AAAA", "AAA=AAAA", "A==="] {
+            assert!(b64_decode(bad).is_none(), "expected rejection for {bad:?}");
+        }
     }
 }

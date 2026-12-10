@@ -761,7 +761,7 @@ fn poll_loop(
     cmd_rx: std::sync::mpsc::Receiver<EngineCmd>,
     stopping: Arc<AtomicBool>,
 ) {
-    init_mta();
+    let _mta = init_mta();
     let mut shutdown = false;
     while !shutdown {
         if stopping.load(Ordering::Acquire) {
@@ -818,17 +818,10 @@ fn poll_loop(
 
 /// Defensive MTA init for helper threads (the crate's worker thread does its
 /// own RoInitialize; S_FALSE / RPC_E_CHANGED_MODE mean we're already fine).
-/// The Win32 projection is unsafe-by-signature — the call itself is benign.
-fn init_mta() {
-    use windows::Win32::System::WinRT::{RoInitialize, RO_INIT_TYPE};
-    unsafe {
-        match RoInitialize(RO_INIT_TYPE(1)) {
-            Ok(()) => {}
-            Err(e) if e.code().0 == 1 => {} // S_FALSE: already MTA
-            Err(e) if e.code().0 == -2147417850i32 => {} // RPC_E_CHANGED_MODE
-            Err(_) => {}
-        }
-    }
+/// Returns an RAII guard that calls `RoUninitialize` on thread exit whenever
+/// `RoInitialize` incremented the apartment count.
+fn init_mta() -> crate::worker::MtaApartmentGuard {
+    crate::worker::MtaApartmentGuard::enter()
 }
 
 /// A Bluetooth line appeared: resolve the phone's identity, mark connected,
