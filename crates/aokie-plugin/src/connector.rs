@@ -3744,6 +3744,16 @@ impl Plugin {
                 // a TTS round-trip result.
                 Ok(json!({"accepted": true, "spoken": true, "mock": true}))
             }
+            "call.dogWalkResult" | "call.slotResult" => {
+                // No phone action or durable replay. This only resolves a live
+                // query issued by this plugin, once, for the exact slot.
+                #[cfg(all(aokie_radio, feature = "voice"))]
+                {
+                    self.host_rpc.booking_replies.deliver(command, payload).map_err(CmdError::failed)
+                }
+                #[cfg(not(all(aokie_radio, feature = "voice")))]
+                Err(CmdError::failed("Live booking requires realtime voice"))
+            }
             "call.configureAgent" => {
                 // §9.3 call-scoped agent config: caller-specific persona /
                 // greeting bound to ONE named call. The radio wipes the
@@ -4398,7 +4408,7 @@ impl Plugin {
             aokie_event(
                 crate::contract::events::CALL_INCOMING,
                 &corr,
-                json!({"from": caller, "at": started_at}),
+                json!({"callId": corr, "from": caller, "at": started_at}),
             ),
         )?;
         self.mock.current_call = Some(MockCall {
@@ -4427,7 +4437,10 @@ impl Plugin {
                 true,
                 &corr,
                 1,
-                json!({"speaker": "caller", "text": "Hi, I'd like to book an appointment for tomorrow morning."}),
+                json!({
+                    "callId": corr, "turn": 1, "at": now_iso8601(), "speaker": "caller",
+                    "text": "Hi, I'd like to book an appointment for tomorrow morning.",
+                }),
             ),
         )?;
         emit(
@@ -4436,7 +4449,11 @@ impl Plugin {
                 true,
                 &corr,
                 2,
-                json!({"speaker": "bot", "text": "Sure — we have 9:30 am available. I'll text you a confirmation."}),
+                json!({
+                    "callId": corr, "turn": 2, "at": now_iso8601(), "speaker": "bot",
+                    "text": "Sure — we have 9:30 am available. I'll text you a confirmation.",
+                    "delivery": "complete",
+                }),
             ),
         )?;
         if let Some(call) = self.mock.current_call.as_mut() {
@@ -4452,6 +4469,10 @@ impl Plugin {
             "callerPhone": caller,
             "durationSeconds": 42,
             "outcome": "completed",
+            "reason": "remote_or_operator",
+            "direction": "inbound",
+            "manager": false,
+            "configVersion": self.store.config.config_version,
         });
         emit(
             self,
@@ -8408,6 +8429,24 @@ mod tests {
         assert_eq!(key(6), json!(format!("aokie:{corr}:ended:v1")));
         assert_eq!(key(7), json!(format!("aokie:{corr}:transcript.settled:v1")));
         assert_eq!(key(8), json!(format!("aokie:{corr}:sms.received:v1")));
+
+        // Host flows join the production radio payloads by callId and turn,
+        // and filter terminal events before processing the transcript.
+        let payload = |i: usize| &events[i]["params"]["event"]["data"];
+        assert_eq!(payload(2)["callId"], corr);
+        for i in [4, 5] {
+            assert_eq!(payload(i)["callId"], corr);
+            assert_eq!(payload(i)["turn"], i - 3);
+            assert!(payload(i)["at"].is_string());
+        }
+        assert_eq!(payload(5)["delivery"], "complete");
+        for i in [6, 7] {
+            assert_eq!(payload(i)["direction"], "inbound");
+            assert_eq!(payload(i)["manager"], false);
+            assert_eq!(payload(i)["reason"], "remote_or_operator");
+            assert_eq!(payload(i)["configVersion"], plugin.store.config.config_version);
+        }
+        assert_eq!(payload(7)["transcriptCorrectionTimedOut"], false);
 
         // Every scripted step landed in the outbox and was marked sent.
         for ev in &events {

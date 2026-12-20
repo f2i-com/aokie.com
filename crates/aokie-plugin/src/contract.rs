@@ -93,6 +93,9 @@ pub mod events {
     /// creates the requested appointment/follow-up. This is never proof that
     /// staff confirmed the booking.
     pub const APPOINTMENT_REQUESTED: &str = "aokie.appointment.requested";
+    /// Live query only. Never replay a stale reservation on reconnect.
+    pub const DOG_WALK_REQUEST: &str = "aokie.dogWalk.request";
+    pub const SLOT_REQUEST: &str = "aokie.slot.request";
     // ── SMS ─────────────────────────────────────────────────────────
     pub const SMS_RECEIVED: &str = "aokie.sms.received";
     pub const SMS_SENT: &str = "aokie.sms.sent";
@@ -136,6 +139,8 @@ pub mod events {
         CALL_WAITING,
         CALL_OUTBOUND_DIALING,
         APPOINTMENT_REQUESTED,
+        DOG_WALK_REQUEST,
+        SLOT_REQUEST,
         SMS_RECEIVED,
         SMS_SENT,
         SMS_FAILED,
@@ -202,6 +207,8 @@ pub mod commands {
         "call.hangup",
         "call.operatorSpeak",
         "call.configureAgent",
+        "call.dogWalkResult",
+        "call.slotResult",
         "call.dial",
         "sms.threads",
         "sms.thread",

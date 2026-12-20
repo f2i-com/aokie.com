@@ -518,6 +518,24 @@ pub fn validate_with_readback(
     assistant_recent: &[String],
     today: NaiveDate,
 ) -> Result<ValidatedAppointmentRequest, String> {
+    validate_transcript(
+        arguments, call_id, latest_caller_turn, caller_history, assistant_recent, today, false,
+    )
+}
+
+/// The live booking channel has a stronger source of explicit intent than a
+/// prior mention of "appointment". A caller can ask only about availability,
+/// hear the exact checked service offered and then explicitly accept that offer.
+/// Never derive this flag from provider arguments or a partial transcript.
+pub(crate) fn validate_transcript(
+    arguments: &Value,
+    call_id: &str,
+    latest_caller_turn: Option<(u32, &str)>,
+    caller_history: &[String],
+    assistant_recent: &[String],
+    today: NaiveDate,
+    accepted_live_offer: bool,
+) -> Result<ValidatedAppointmentRequest, String> {
     if call_id.is_empty() || call_id.len() > 256 || call_id.chars().any(char::is_control) {
         return Err("the trusted call identity is invalid".into());
     }
@@ -614,7 +632,9 @@ pub fn validate_with_readback(
     // The caller's consent: either the latest turn is itself a clear
     // agreement, or it is a plain detail turn (names a time/date, no question,
     // no refusal) completing an explicit booking request made moments before.
-    let latest_is_agreement = is_conservative_agreement(latest_text);
+    // The live app has already matched the entire answer against a short
+    // list of positive responses to an exact spoken offer (e.g. "lock it in").
+    let latest_is_agreement = accepted_live_offer || is_conservative_agreement(latest_text);
     let latest_normalized = normalized_speech(latest_text);
     let latest_is_detail = !looks_like_question(latest_text)
         && !contains_negative(latest_text)
@@ -642,7 +662,7 @@ pub fn validate_with_readback(
         validate_spoken_date(selected, parsed_date, today)?;
     }
     validate_spoken_time(&joined_chronological, parsed_time)?;
-    if !caller_history
+    if !accepted_live_offer && !caller_history
         .iter()
         .any(|turn| contains_explicit_appointment_intent(turn))
     {

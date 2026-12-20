@@ -29,6 +29,9 @@ use std::sync::{mpsc, Arc, Mutex};
 pub type HostResult = Result<Value, String>;
 
 pub struct HostRpc {
+    // The paired app replies by connector command, never a flow.run id.
+    #[cfg(all(aokie_radio, feature = "voice"))]
+    pub(crate) booking_replies: crate::radio::live_booking::Replies,
     next_id: AtomicU64,
     pending: Mutex<HashMap<u64, mpsc::Sender<HostResult>>>,
 }
@@ -36,6 +39,8 @@ pub struct HostRpc {
 impl HostRpc {
     pub fn new() -> Arc<Self> {
         Arc::new(Self {
+            #[cfg(all(aokie_radio, feature = "voice"))]
+            booking_replies: Default::default(),
             // Start high so plugin-minted ids can never collide with the ids
             // the DESKTOP mints for its own requests to us (small integers) —
             // purely for log readability; correlation maps are separate.

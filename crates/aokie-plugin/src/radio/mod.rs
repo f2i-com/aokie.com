@@ -59,6 +59,8 @@ mod manager_gate;
 mod reply_stream;
 mod watchdogs;
 mod realtime_lane;
+#[cfg(all(aokie_radio, feature = "voice"))]
+pub(crate) mod live_booking;
 #[cfg(any(test, feature = "voice"))]
 mod realtime_tools;
 mod reply_rounds;

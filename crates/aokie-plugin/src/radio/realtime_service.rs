@@ -2139,6 +2139,11 @@ pub(super) fn service_realtime_lane(
                                     let sr = bt.get_sample_rate() as u32;
                                     lane.reset_sco_rate(sr);
                                     lane.owner = Some(owner);
+                                    // The configured persona alone can select an app.
+                                    // A transcript, resume note or caller overlay cannot.
+                                    if oaiy_route {
+                                        lane.live_booking.configure(agent_persona);
+                                    }
                                     lane.begun = true;
                                     *aec = Some(crate::aec::EchoCanceller::new(sr));
                                     if let Some(call) = tracker.current_mut() {
@@ -2217,6 +2222,9 @@ pub(super) fn service_realtime_lane(
                                 }));
                                 ctx.last_bot_reply = text.trim().to_string();
                                 ctx.last_bot_speech = text.trim().to_string();
+                                if lane.output_total_samples > 0 {
+                                    lane.live_booking.spoken(ctx.turn_index, text.trim());
+                                }
                                 ctx.turn_index += 1;
                                 lane.last_completed_output = Some((
                                     item_id,
@@ -2262,6 +2270,8 @@ pub(super) fn service_realtime_lane(
                 // ring, passes the same gate as every other completion.
                 } else if let Some(answer) = lane.next_queued_answer() {
                     completion = Some(answer);
+                } else if !instant_queued && lane.live_booking.pending() {
+                    completion = lane.live_booking.poll();
                 // A host lookup can legitimately take seconds. Poll it;
                 // never block this radio loop, which also owns continuous
                 // SCO capture, hang-up controls, and Realtime PCM ingress.
@@ -2334,6 +2344,19 @@ pub(super) fn service_realtime_lane(
                             }),
                             false,
                         ));
+                    } else if matches!(name.as_str(), "lookup_business_data" | "request_appointment")
+                        && (lane.live_booking.enabled() || arguments.get("dogWalk").is_some()
+                            || arguments.get("appointment").is_some())
+                    {
+                        // Never let a live check fall through to the general calendar
+                        // or queue a second, manual appointment on a timeout.
+                        let caller = tracker.current()
+                            .filter(|call| !call.outbound && !screen_policy.is_manager(call.caller_id.as_deref()))
+                            .and_then(|call| call.caller_id.as_deref());
+                        completion = live_booking::begin(
+                            lane, ctx, host_rpc, remote_media, sink, caller,
+                            tool_call_id, name, arguments,
+                        );
                     } else if name == "lookup_business_data" {
                         let object = arguments.as_object();
                         let question = object

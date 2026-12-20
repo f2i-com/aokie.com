@@ -878,6 +878,7 @@ pub(super) struct RealtimeCallLane {
     pub(super) cancelled_item: Option<String>,
     pub(super) pending_tool_call: Option<(String, String, serde_json::Value, u64)>,
     pub(super) pending_business_lookup: Option<PendingRealtimeBusinessLookup>,
+    pub(super) live_booking: live_booking::BookingState,
     /// Every tool call this call has asked for (MOB-01): duplicate ids, the
     /// per-call allowance and the busy decision live in the ledger.
     pub(super) tools: ToolLedger,
@@ -969,6 +970,7 @@ impl RealtimeCallLane {
             cancelled_item: None,
             pending_tool_call: None,
             pending_business_lookup: None,
+            live_booking: Default::default(),
             tools: ToolLedger::default(),
             refused_tools: std::collections::VecDeque::new(),
             queued_answers: std::collections::VecDeque::new(),
@@ -1028,6 +1030,7 @@ impl RealtimeCallLane {
             return Err("Desktop realtime called a tool before the call was begun".into());
         }
         let slot_busy = self.pending_business_lookup.is_some()
+            || self.live_booking.pending()
             || self.pending_tool_call.as_ref().is_some_and(|(_, queued, _, _)| {
                 tool_class(queued, self.transfer_negotiated) == Some(ToolClass::Slot)
             });

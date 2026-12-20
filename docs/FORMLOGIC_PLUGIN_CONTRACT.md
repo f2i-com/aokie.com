@@ -57,6 +57,56 @@ crates/aokie-plugin   The plugin process: main.rs, rpc.rs (JSON-RPC 2.0 NDJSON s
 - The OAIY route (`realtimeVoiceMode=desktop_realtime` with provider `oaiy`): OAIY hears, speaks and decides for every call it is given, and no path counts on Aokie's own speech stack. Its `formlogic.realtime.start` / `begin` `instructions` are the persona alone (the saved one, or the call's `configureAgent` overlay), not Aokie's realtime wrapper, and an agent dial adds none of Aokie's outbound-call rules (its purpose and opening line travel as start fields): OAIY's agent has its own call rules. Aokie's fixed lines — a screened caller's screen / blocked message, the hold and queue announcements, the mid-call failure apology — are said in OAIY's voice through its speak mode (`"mode": "speak"`, the line as `greeting`: said once, no agent, caller unheard; `output_item_done` then `stop`), else silence: Aokie has no TTS of its own (the apology tries OAIY once with a 2.5 s wait). Screened callers are refused, never given to OAIY's agent; manager-number, already-answered and hold-promoted callers go to OAIY; the automatic hold juggle runs when a voice is there for its lines; an agent dial whose session cannot start is ended before the callee answers (`hardware.error` `control_failed`, `action: "call.dial"`); a mid-call OAIY failure ends in a hangup and `aokie.hardware.error {code: "realtime_failed", callId, route: "oaiy", apologized, apologizedWith?}`. `formlogic.realtime.start` carries the additive `direction`, `from`, `callerName`, `purpose`, `openingLine` there, each only when known. Other providers get the full wrapper; their route answers ordinary callers, but Aokie's own lines are not said there (it has no voice of its own) and the PIN-gated manager line, which needed that voice, rings through.
 - A reply OAIY cuts short (a Hush, the owner taking a ring) ends with `formlogic.realtime.output_item_done` carrying `"cancelled": true`: Aokie drops what it still holds of that item to play (up to 30 s is buffered) and records what the caller heard as interrupted. A plain `output_item_done` is played out to its end; any other value of `cancelled` counts as said in full.
 
+### Live appointments for other services
+
+An app with a schedule can opt in to direct booking by adding two separate lines to the trusted desk persona. Replace the example ID with the desk's lowercase UUID and use one service with a fixed duration.
+
+```text
+[FormLogic Appointments v1: 39d6be73-7d35-431c-aaa9-8001e424a793]
+[Appointment service: Cut & Colour | 75]
+```
+
+The service label takes 2–64 characters and excludes square brackets, vertical bars and control characters. The duration is an integer from 10 to 240 minutes. Put one desk and one service in a brief. FormLogic decides which app receives the request from the desk's saved settings.
+
+The paired browser uses the Dog Walking procedure below with these differences.
+
+- Read `aokie.slot.request` events and send replies through `call.slotResult`. Query and booking IDs start with `slot_`. The event key is `aokie:<callId>:slot.request.<queryId>:v1`.
+- Echo the exact `service` text along with `callId`, `queryId`, `date`, `time` and `minutes` in each reply. A booking also carries `requestId`, `callerName`, `agreementTurn` and `notes`, which may be empty. Preflight the whole event data with `verifyOnly: true` and `status: "booked"` before committing. Each query has a 14-second deadline including verification and saving.
+- The appointment reserves time for that service. Separate equipment, stock, payment or delivery requests still need handling by the business.
+
+Run `cargo test -p aokie-plugin --features voice --lib live_slot` for a complete simulated call through the connector. The audio harness below accepts either type of desk using the same test name and file protocol.
+
+### Live availability and booking in Dog Walking
+
+Use the voice build with its matching plugin manifest, a paired OAIY Desktop and an open, signed-in FormLogic desk linked to the Dog Walking app. Enable automatic booking in the app and save the receptionist settings. The saved persona identifies the desk on a line of its own, `[FormLogic Dog Walking v1: <desk-uuid>]`. The app decides which schedule belongs to that desk. The caller and the language model cannot select another schedule.
+
+1. During an inbound call, the live receptionist checks a local date, time and duration of 30, 45 or 60 minutes. Aokie emits `aokie.dogWalk.request` with `operation: "check"`, `deskId`, `callId`, `from`, `date`, `time`, `minutes`, `queryId` and `at`. These events are time-sensitive. Never replay them to reserve a walk.
+2. The paired browser reads the event from OAIY's local `GET /api/bridge/events` and replies by posting a `call.dogWalkResult` command to `/api/bridge/connectors/aokie/request`. Its payload echoes `callId`, `queryId`, `date`, `time` and `minutes` with a `status` and optional short `reason`. Only `available` allows an offer. No time is held.
+3. Aokie waits for the caller to agree after hearing the exact available walk. It emits a new query with `operation: "book"` and additional fields `requestId`, `callerName`, `dogName`, `suburb`, `notes` and `agreementTurn`. The request ID stays stable for the same call and slot. Before committing, send the complete book event data with `verifyOnly: true` and `status: "booked"` to the same command. Proceed only if the plugin returns `{accepted: true, verifyOnly: true}`. This verifies the pending request and call ownership. The schedule must still recheck availability at commit.
+4. After checking the saved walk, send the final reply with `status: "booked"`. Other outcomes are `unavailable`, `disabled`, `invalid` and `unknown`. Aokie waits up to ten seconds per query. On an uncertain booking outcome, check the schedule before retrying. Aokie never queues a second appointment or uses the desktop calendar for this path.
+
+Run `cargo test -p aokie-plugin --features voice --lib walk` for the detached radio tests. For a synthetic call, use the local audio setup below with `local_dog_walk_audio` and the live desk brief. The local harness replaces the paired host with an event stream. Atomically write command payloads in the scratch directory as `verify-<queryId>.json` for the preflight and `reply-<queryId>.json` for each result. Wait for a positive `verified-<queryId>.json` before saving the walk. Use an isolated test desk and schedule.
+
+### Optional food orders in a FormLogic app
+
+The host chooses one opted-in app for the call. Aokie events identify the call and carry no app ID. Give the OAIY receptionist that app's menu and ask it to collect the caller's name and callback number, items, quantities, modifications and pickup or delivery details. Have it read the final request back and wait for confirmation. Staff still need to accept it. The `request_appointment` tool is only for bookings.
+
+1. Save each `aokie.call.turn.final` by `data.callId` and `data.turn`. Apply `aokie.call.turn.corrected` to the same turn. Skip `kind: "control"` and use the caller's latest changes, even when several turns share a timestamp.
+2. Wait for `aokie.call.transcript.settled`. It contains the call outcome and identifiers. Read the saved turns in numerical order. Only process completed inbound customer calls. Flag missing turns, timeouts or unclear quantities for staff review.
+3. Deduplicate delivery by `idempotencyKey` and the request by app and call ID. A caller changing two pizzas to three should leave one request for three. A replay after restart must leave that request unchanged.
+
+To exercise the plugin side with a fake phone and a detached OAIY session, run `cargo test -p aokie-plugin --features voice --lib oaiy_food_order_correction_reaches_one_settled_transcript`. The test covers the persona, caller changes, spoken readback and settlement. It uses scripted OAIY responses and leaves order creation to the host.
+
+#### Local audio test with OAIY Desktop
+
+The opt-in `local_food_order_audio` test runs Aokie's realtime radio loop against OAIY's local voice gateway. A simulated handset plays synthetic speech and an in-memory host records the plugin events. No number is dialled. The test host answers `business-lookup` with an unavailable result and rejects other flow requests. It never runs a business flow or confirms stock.
+
+1. Use an isolated OAIY Desktop profile with the Phone module, local speech and chat models, the gateway on `127.0.0.1:17872` and an Agent holding the `answer-calls` lease. Give the test process the gateway's temporary token via `FORMLOGIC_AI_GATEWAY_TOKEN`.
+2. Set `AOKIE_PHONE_TEST_DIR` to a scratch directory. Put the receptionist's `brief`, `menu` and `greeting` strings in `brief.json`. In `audio/16k/` supply four numbered 16 kHz mono PCM16 WAVs in order. Record an order, a correction, the synthetic callback number `0491570006` and confirmation. An optional `05_goodbye.wav` plays if the line stays open.
+3. To feed an isolated FormLogic test app while the call is in progress, set `AOKIE_PHONE_TEST_STREAM=1` in the handset process and pipe its stdout to the local receiver. Read UTF-8 lines starting with the exact prefix `AOKIE_TEST_EVENT ` (including the space). Parse the remainder as a single JSON event envelope. Ignore test harness output and keep stderr separate. Each validated envelope is flushed immediately. Host requests stay in the test process. Without this flag, the handset only captures events to disk.
+4. Run `cargo test -p aokie-plugin --features voice --lib local_food_order_audio -- --ignored --nocapture`. The test checks the caller turns, final spoken reply and transcript settlement. Check the receiving app separately for one staff request after settlement. This test pipe bypasses the production Desktop plugin host and linked-account outbox.
+5. Listen to `call.wav` for the two sides together or `heard.wav` for the receptionist alone. Check the spoken digits and quantities against `events.json`, which contains the same envelopes in order. Each run overwrites these three files.
+
 ## Outbound calls and the manager line
 
 - Outbound calling (Phase 2, call-policy spec): `call.dial {number, openingLine, purpose?}` — `openingLine` (1–500 chars, REQUIRED) is spoken VERBATIM at remote pickup via the greeting slot; `purpose` grounds the agent. Guardrails refuse typed BEFORE the radio: `outboundEnabled` kill switch (default OFF), local `quietHoursStart/End` (default 21→8; equal = disabled), persisted `maxDailyDials` (default 20, per operator-local day, counted pre-dial). Lifecycle: `aokie.call.outbound.dialing {callId, to, purpose?, at}` then the normal family with the same callId; `call.ended` carries `direction: "outbound"` + outcome `completed|no_answer|failed`. Outbound calls never mint `caller_id` events (the personalize/whitelist flows must not run against our own dial), are never screened, and a handset-originated (owner-dialed) call is observed silently — no greeting, no transcription.

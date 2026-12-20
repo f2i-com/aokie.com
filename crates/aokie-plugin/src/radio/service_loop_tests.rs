@@ -21,9 +21,13 @@ use std::cell::RefCell;
 
 const CALL: &str = "call_a";
 
-/// A phone link that answers everything and carries no audio.
+#[path = "local_phone_test.rs"]
+mod local_phone_test;
+
+/// A phone link that answers everything and records outgoing samples in memory.
 struct FakeBackend {
     rate: u16,
+    output: RefCell<Vec<i16>>,
     /// Whether the link can give OAIY the call's audio (Windows' native
     /// backend cannot: `realtime_call_audio_supported`).
     call_audio: bool,
@@ -38,7 +42,8 @@ impl crate::backend::RadioBackend for FakeBackend {
     fn try_recv_audio(&mut self) -> Option<AudioData> {
         None
     }
-    fn send_audio(&self, _samples: &[i16]) -> bool {
+    fn send_audio(&self, samples: &[i16]) -> bool {
+        self.output.borrow_mut().extend_from_slice(samples);
         true
     }
     fn flush_tx_audio(&self) {}
@@ -150,7 +155,12 @@ impl Loop {
         status.transfer_ready.store(true, std::sync::atomic::Ordering::Relaxed);
         Self {
             rig,
-            bt: FakeBackend { rate: 8_000, call_audio: true, hangups: std::cell::Cell::new(0) },
+            bt: FakeBackend {
+                rate: 8_000,
+                output: RefCell::default(),
+                call_audio: true,
+                hangups: std::cell::Cell::new(0),
+            },
             sink: crate::event_bridge::VecSink::default(),
             status,
             screen: crate::screen::ScreenPolicy::permissive(),
@@ -207,15 +217,22 @@ impl Loop {
 
     /// One turn of the radio loop's realtime block.
     fn pass(&mut self) {
+        self.pass_with(false, None)
+    }
+
+    fn pass_with(&mut self, use_gateway: bool, outbox: OutboxRef<'_>) {
         let started = &self.started;
         let spawn = |config: SessionConfig| -> Result<RealtimeVoiceSession, String> {
+            if use_gateway {
+                return RealtimeVoiceSession::spawn(config);
+            }
             let (session, far_end) = RealtimeVoiceSession::detached(&config.call_id, config.generation);
             started.borrow_mut().push((config, far_end));
             Ok(session)
         };
         service_realtime_lane(
             &mut self.bt,
-            None,
+            outbox,
             &mut self.sink,
             &self.status,
             &self.greeting,
@@ -862,6 +879,83 @@ fn begun() -> Loop {
     assert!(l.lane.as_ref().unwrap().begun);
     l.sent();
     l
+}
+
+/// The host uses the ordered turns once the transcript settles. A caller
+/// changing quantities is one order conversation, never an appointment.
+#[test]
+fn oaiy_food_order_correction_reaches_one_settled_transcript() {
+    use crate::contract::events::*;
+    use aokie_core::events::{aokie_event, now_iso8601};
+
+    let mut l = Loop::new();
+    let phone = "0400000000";
+    l.tracker.current_mut().unwrap().caller_id = Some(phone.into());
+    flush_incoming_if_pending(&mut l.tracker, None, &mut l.sink);
+    emit(None, &mut l.sink, aokie_event(CALL_ANSWERED, CALL, json!({"at": now_iso8601()})));
+    l.persona = "Take food order requests for staff review. Read back quantities and pickup time.".into();
+    l.pass();
+    l.ready(&[]);
+    l.pass();
+    assert!(l.lane.as_ref().unwrap().begun);
+    assert!(l.start(0).instructions.contains(&l.persona));
+
+    let order = "Hi, my name is Jo. I'd like two Margherita pizzas and one garlic bread for pickup tomorrow at 6:30 pm. My callback number is 0400000000.";
+    let change = "Actually, make that three Margherita pizzas with no olives. Keep the one garlic bread.";
+    let readback = "Three Margherita pizzas with no olives and one garlic bread, pickup tomorrow at 6:30 pm. Is that right?";
+    let confirm = "Yes, that's right. Thanks!";
+    let caller = |l: &mut Loop, id: &str, text: &str| {
+        l.oaiy(RealtimeEventKind::InputTranscript { item_id: Some(id.into()), text: text.into() });
+        l.pass();
+    };
+    caller(&mut l, "order", order);
+    caller(&mut l, "change", change);
+    l.oaiy(RealtimeEventKind::OutputItemStarted { item_id: "review".into() });
+    l.oaiy(RealtimeEventKind::OutputTranscript { item_id: "review".into(), text: readback.into() });
+    l.oaiy(RealtimeEventKind::OutputPcm { item_id: "review".into(), samples: vec![1_000; 480] });
+    l.oaiy(RealtimeEventKind::OutputItemDone { item_id: "review".into(), cancelled: false });
+    l.pass();
+    caller(&mut l, "confirm", confirm);
+
+    // The detached session runs instantly. Give its terminal event a normal
+    // conversation duration so it qualifies for the host's after-call flow.
+    let mut ended = l.tracker.terminate().unwrap();
+    ended.duration_seconds = 42;
+    ended.duration_ms = u128::from(ended.duration_seconds) * 1_000;
+    emit_call_ended(&ended, 7, None, &mut l.sink);
+    assert!(emit_ready_transcript_settlements(None, &mut l.sink));
+    assert!(emit_ready_transcript_settlements(None, &mut l.sink));
+    let events: Vec<Value> = l
+        .sink
+        .lines
+        .iter()
+        .map(|line| {
+            let rpc: Value = serde_json::from_str(line).unwrap();
+            assert_eq!(rpc["method"], "event.emit");
+            rpc["params"]["event"].clone()
+        })
+        .collect();
+    let names: Vec<_> = events.iter().map(|e| e["name"].as_str().unwrap()).collect();
+    assert_eq!(names, [
+        CALL_INCOMING, CALL_ANSWERED, CALL_TURN_FINAL, CALL_TURN_FINAL,
+        CALL_TURN_FINAL, CALL_TURN_FINAL, CALL_ENDED, CALL_TRANSCRIPT_SETTLED,
+    ]);
+    let lines = [("caller", order), ("caller", change), ("bot", readback), ("caller", confirm)];
+    for (i, (speaker, text)) in lines.iter().enumerate() {
+        let turn = &events[2 + i]["data"];
+        assert_eq!(turn["callId"], CALL);
+        assert_eq!(turn["turn"], i + 1);
+        assert_eq!(turn["speaker"], *speaker);
+        assert_eq!(turn["text"], *text);
+    }
+    assert_eq!(events[4]["data"]["delivery"], "complete");
+    let settled = &events[7]["data"];
+    assert_eq!(settled["callId"], CALL);
+    assert_eq!(settled["callerPhone"], phone);
+    assert_eq!(settled["direction"], "inbound");
+    assert_eq!(settled["durationSeconds"], 42);
+    assert_eq!(settled["outcome"], "completed");
+    assert_eq!(settled["transcriptCorrectionTimedOut"], false);
 }
 
 /// review #14: OAIY's stream dropping under a live call (OAIY restarted) is
@@ -1772,6 +1866,7 @@ fn an_item_oaiy_cut_is_not_played_out() {
 fn a_cancel_accepted_for_another_call_is_refused_not_sent_to_the_phone() {
     let mut bt = FakeBackend {
         rate: 16_000,
+        output: RefCell::default(),
         call_audio: true,
         hangups: std::cell::Cell::new(0),
     };
