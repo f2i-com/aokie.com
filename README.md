@@ -94,6 +94,29 @@ choose **Download editable app** in FormLogic.
 
 [Follow the setup guide](https://formlogic.com/aokie) · [Connect an existing SoftN app](https://github.com/f2i-com/formlogic.com/blob/main/docs/CONNECTED_APPS.md#bring-aokie-into-an-existing-app) · [Troubleshoot calls or audio](https://github.com/f2i-com/formlogic.com/blob/main/docs/AOKIE_TROUBLESHOOTING.md)
 
+### Choose how callers are heard and answered
+
+With Aokie 0.0.10 and OAIY Desktop 0.1.36 or later, open **Services → OAIY Voice**.
+Finish any active call and stop the service before switching. **Install** the
+selected engine, then choose **Start**.
+
+| Engine | Best for |
+|---|---|
+| Lightweight WebGPU | English calls with Serena. Recognition and synthesis use the GPU when available and fall back to CPU independently. |
+| Lightweight CPU | The same English recognition and Serena voice, with all GPU memory available to other workloads. |
+| Standard | Using your own saved voice clip. |
+
+Check **AI Receptionist → Overview** to see your selected engine. While local
+WebGPU speech runs, **Hearing** and **Speaking** show the device each uses.
+**CPU fallback** means the call can continue. A selected paired computer
+handles speech remotely. Older hosts may only report the voice name.
+
+Both lightweight engines share about 17 MB of speech files, installed once
+by OAIY. WebGPU adds about 20–40 MB for its runtime. Aokie sends the same
+call audio to OAIY in all three modes. It needs no separate voice downloads,
+and the Front desk agent still needs a language model.
+[Voice setup and troubleshooting](https://github.com/f2i-com/oaiy.com/blob/main/platform/desktop/docs/lightweight-voice.md)
+
 <details>
 <summary><strong>See pairing and live call controls in OAIY</strong></summary>
 

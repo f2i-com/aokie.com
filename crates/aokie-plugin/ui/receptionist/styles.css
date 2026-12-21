@@ -463,6 +463,42 @@ html.fl-dark .rcp-tab-btn.is-active { box-shadow: inset 0 0 0 1px color-mix(in s
 /* The tiles count columns by the card's own width, not the window's. */
 .rcp-status-card { container-type: inline-size; }
 
+/* This information is separate from call readiness. CPU fallback is a
+   healthy operating state, including when only one engine uses it. */
+#call-speech:empty { display: none; }
+.rcp-speech {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  padding: 11px 14px;
+  font-size: 13px;
+  border-radius: var(--r-card);
+  background: var(--surface-soft);
+  border: 1px solid var(--border);
+}
+.rcp-speech-icon {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: var(--r-ctl);
+  color: var(--primary-text);
+  background: var(--primary-soft);
+}
+.rcp-speech-name { min-width: 0; flex: 1 1 172px; overflow-wrap: anywhere; }
+.rcp-speech small { display: block; color: var(--muted); font-size: 12px; }
+.rcp-speech strong { font-weight: 650; line-height: 1.55; }
+.rcp-speech-devices { display: flex; flex-wrap: wrap; gap: 8px 20px; }
+.rcp-speech-devices > div { min-width: 88px; padding-left: 12px; border-left: 1px solid var(--border); }
+.rcp-speech-devices strong { color: var(--green); }
+.rcp-speech.needs-attention .rcp-speech-icon { color: var(--amber); background: var(--amber-soft); }
+.rcp-speech .rcp-link-btn { min-height: 32px; }
+@container (max-width: 610px) {
+  .rcp-speech-devices { order: 1; flex-basis: 100%; padding-top: 8px; border-top: 1px solid var(--border); }
+  .rcp-speech-devices > div { flex: 1; padding: 0; border: 0; }
+}
+
 .rcp-status__meta {
   display: flex;
   flex-direction: column;
@@ -1112,7 +1148,7 @@ html.fl-dark .rcp-call-action.is-answer { color: var(--surface-solid); }
 }
 
 .rcp-set-in-oaiy .rcp-setting { justify-content: flex-start; }
-.rcp-set-in-oaiy .rcp-setting small { flex: 0 0 190px; }
+.rcp-set-in-oaiy .rcp-setting small { flex: 0 0 min(190px, 34%); }
 
 .rcp-set-in-oaiy .rcp-setting span {
   flex: 1 1 auto;

@@ -304,7 +304,13 @@
 
   /** OAIY Voice (speech to text and speech) as the host's source list reports
    *  it: { status, url } or null when the list has no such service. */
-  function oaiyVoiceService(sources) {
+  function oaiyVoiceService(sources, host) {
+    // The selected paired computer takes priority. Its service may be
+    // different from the local row returned by aiSources.
+    var selected = host && host.voice;
+    if (selected && (selected.remote || selected.status || selected.installed === false)) {
+      return selected;
+    }
     var list = Array.isArray(sources) ? sources : [];
     for (var i = 0; i < list.length; i++) {
       if (list[i] && list[i].kind === 'service' && list[i].serviceId === 'oaiy-voice') {
@@ -322,11 +328,13 @@
    *  before the next call. */
   function voiceState(voice) {
     var status = voice ? String(voice.status || '') : '';
+    if (voice && voice.remote && !status) return { down: false, words: 'on a paired computer', note: '' };
+    if (status === 'installing') return { down: true, words: 'being installed', note: 'calls are answered once it is' };
+    if (voice && voice.installed === false && !voice.remote) return { down: true, words: 'not installed', note: 'install it in Services before taking calls' };
     if (status === 'running') return { down: false, words: 'running', note: '' };
     if (status === 'stopped') return { down: false, words: 'stopped', note: 'OAIY starts it when a call rings' };
     if (status === 'starting') return { down: false, words: 'starting', note: '' };
-    if (status === 'installing') return { down: true, words: 'being installed', note: 'calls are answered once it is' };
-    if (status === 'errored') return { down: true, words: 'stopped with an error', note: 'OAIY tries it again when a call rings; its log is in Services' };
+    if (status === 'errored' || status === 'error') return { down: true, words: 'stopped with an error', note: 'Check its logs in Services' };
     return { down: false, words: status || 'unknown', note: '' };
   }
 
@@ -359,6 +367,42 @@
     return (status && status.voice && status.voice.chosen) || '';
   }
 
+  // Never guess a device from the name of a clip, or from the selected
+  // mode. The two workers can switch to CPU independently during a call.
+  function voiceMode(voice) {
+    if (!voice) return '';
+    if (voice.backend === 'webgpu') return 'Lightweight WebGPU';
+    if (voice.backend === 'cpu') return 'Lightweight CPU';
+    if (voice.preset || voice.backend === 'lightweight') return 'Lightweight';
+    if (voice.backend === 'standard') return 'Standard';
+    if (voice.remote) return 'OAIY Voice';
+    return '';
+  }
+
+  function speechSummary(host) {
+    var voice = host && host.voice;
+    var mode = voiceMode(voice);
+    if (!mode) return '';
+    var vs = voiceState(voice);
+    var details = voice.remote ? 'Paired computer' : 'This computer';
+    if (!voice.remote && voice.status === 'stopped' && !vs.down) details = 'Starts when a call rings';
+    if (vs.down) details = vs.words;
+    var html = '<div class="rcp-speech' + (vs.down ? ' needs-attention' : '') + '">' +
+      '<span class="rcp-speech-icon" aria-hidden="true">' + svg('<path d="M3 10v4M7 6v12M12 3v18M17 7v10M21 10v4"/>', 20) + '</span>' +
+      '<div class="rcp-speech-name"><strong>' + esc(mode) + '</strong><small>' +
+      esc([voiceText(host), details].filter(Boolean).join(' · ')) + '</small></div>';
+    if (voice.status === 'running' && !vs.down && !voice.remote && voice.backend === 'webgpu') {
+      var devices = voice.devices || {};
+      function device(label, key) {
+        var name = devices[key] === 'webgpu' ? 'WebGPU' : devices[key] === 'cpu' ? 'CPU fallback' : 'Checking…';
+        return '<div><small>' + label + '</small><strong>' + name + '</strong></div>';
+      }
+      html += '<div class="rcp-speech-devices">' + device('Hearing', 'stt') + device('Speaking', 'tts') + '</div>';
+    }
+    return html + navLink('services', voice.remote ? 'Voice services' :
+      voice.installed === false && voice.status !== 'installing' ? 'Install in Services' : 'Manage voice') + '</div>';
+  }
+
   /** Said wherever a route or a setting would need Aokie's own speech,
    *  which it does not have: OAIY Voice hears and speaks for calls. */
   var NO_OWN_SPEECH = 'Aokie has no speech of its own: OAIY Voice hears and speaks for calls that go to OAIY';
@@ -376,6 +420,7 @@
     readStatus: readOaiyStatus,
     modelText: modelText,
     voiceText: voiceText,
+    speechSummary: speechSummary,
     noOwnSpeech: NO_OWN_SPEECH,
   };
 
@@ -883,6 +928,7 @@
         state.sources = null;
       }
     ).then(function () {
+      renderHero();
       renderReadiness();
       renderSettings();
     });
@@ -891,6 +937,8 @@
   function refreshOaiyStatus() {
     return readOaiyStatus().then(function (status) {
       state.oaiy = status;
+      renderHero();
+      renderReadiness();
       renderSettings();
     });
   }
@@ -1151,6 +1199,10 @@
       }
     }
     var route = state.settings ? OAIY.callRoute(state.settings.settings) : 'unknown';
+    if (route === 'oaiy') {
+      var speech = voiceState(oaiyVoiceService(state.sources, state.oaiy));
+      if (speech.down) gaps.push('OAIY Voice is ' + speech.words + '. Check Services before taking calls.');
+    }
     if (route === 'local' || route === 'flows') {
       gaps.push('Calls do not go to OAIY, so nobody answers them: send them to OAIY in Settings.');
     }
@@ -1274,7 +1326,7 @@
         // call that rings, so only one that cannot start (being installed,
         // or stopped with an error) is a fault; unknown (no source list) is
         // not one either.
-        var voice = state.sources ? OAIY.voiceService(state.sources) : null;
+        var voice = OAIY.voiceService(state.sources, state.oaiy);
         var vs = voiceState(voice);
         items.push({
           icon: ICONS.server,
@@ -1415,6 +1467,8 @@
       })
       .join('');
     setHtml($('readiness'), html);
+    var routed = state.settings && callRoute(state.settings.settings) === 'oaiy';
+    setHtml($('call-speech'), routed ? speechSummary(state.oaiy) : '');
   }
 
   // ---- live call ----------------------------------------------------------
@@ -1822,13 +1876,12 @@
 
   /** OAIY Voice's state from the host's source list, as a summary value. */
   function oaiyVoiceLabel() {
-    if (state.sources === undefined) return 'Checking…';
-    if (state.sources === null) return 'Unknown';
-    var voice = OAIY.voiceService(state.sources);
-    if (!voice) return 'Not installed';
-    var words = voiceState(voice).words;
+    var voice = OAIY.voiceService(state.sources, state.oaiy);
+    if (!voice) return state.sources === undefined ? 'Checking…' : 'Unknown';
+    var status = voiceState(voice);
+    var words = status.words;
     // (stopped is how it rests between calls: OAIY starts it when one rings)
-    return words.charAt(0).toUpperCase() + words.slice(1) + (voice.status === 'stopped' ? ' · starts for calls' : '');
+    return words.charAt(0).toUpperCase() + words.slice(1) + (voice.status === 'stopped' && !status.down ? ' · starts for calls' : '');
   }
 
   function renderSettings() {

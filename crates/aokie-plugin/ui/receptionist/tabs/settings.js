@@ -183,7 +183,7 @@
     // keys. The allowed list (and hidden numbers, which go with it) is also
     // here, in "Who is answered": it is what to set while trying Aokie out.
     ['Callbacks and screening', 'agent', 'Agent', ' › Phone: missed-call callbacks, who is answered, and blocked numbers'],
-    ['Speech', 'services', 'Services', ': speech to text, and the call voice'],
+    ['Speech', 'services', 'Services', ' › OAIY Voice'],
     ['Model', 'engines', 'Engines', ', which the Front desk agent’s OAIY provider follows (Agent › Settings › AI providers)'],
     // (both on Calendar's Hours & Services page: OAIY's `hours` view)
     ['Voice on calls', 'hours', 'Hours & Services', ' (Calendar) › How the phone sounds'],
@@ -514,7 +514,7 @@
     if (label === 'Model') return OAIY.modelText(oaiyStatus);
     if (label === 'Voice on calls') return OAIY.voiceText(oaiyStatus);
     if (label === 'Speech') {
-      var voice = sources ? OAIY.voiceService(sources) : null;
+      var voice = OAIY.voiceService(sources, oaiyStatus);
       return voice ? 'OAIY Voice ' + OAIY.voiceState(voice).words : '';
     }
     return '';
@@ -526,16 +526,20 @@
     var html = [];
     if (route === 'oaiy') {
       // (a stopped OAIY Voice is no fault: OAIY starts it when a call rings)
-      var voice = sources ? OAIY.voiceService(sources) : null;
+      var voice = OAIY.voiceService(sources, oaiyStatus);
       var vs = OAIY.voiceState(voice);
       var voiceDown = !!voice && vs.down;
       html.push(
         '<p class="rcp-notice' + (voiceDown ? ' rcp-notice--warn' : ' rcp-notice--ok') + '" role="status">' +
           '<strong>Calls go to OAIY.</strong> Aokie streams each call to OAIY Desktop on this computer. ' +
-          'OAIY Voice hears the caller and speaks the replies; the Front desk agent writes them.' +
-          (voiceDown ? ' OAIY Voice is ' + esc(vs.words) + ': see it in ' + U.navLink('services', 'Services') + '.' : '') +
+          'The Front desk agent writes the replies. OAIY Voice hears the caller and speaks back.' +
+          (voiceDown ? ' OAIY Voice is ' + esc(vs.words) + '. Check ' + U.navLink('services', 'Services') + ' before taking calls.' : '') +
           '</p>'
       );
+      html.push(OAIY.speechSummary(oaiyStatus));
+      html.push(hint(voice && voice.remote
+        ? 'The paired computer handles speech. Manage its voice there, or select this computer in Services.'
+        : 'For English calls with Serena, choose Lightweight WebGPU in Services › OAIY Voice. Hearing and speaking each switch to CPU when needed. Lightweight CPU keeps GPU memory free. Choose Standard for a custom voice clip.'));
     } else {
       // Off OAIY's route the receptionist would be Aokie's own, and flows and
       // you would speak in its voice: it has none. Another realtime provider
@@ -566,7 +570,7 @@
           );
         }).join('') +
         '</div>' +
-        hint('These are set in OAIY Desktop, on the pages linked here. Aokie has no speech engines, voices or model of its own: all of these are OAIY’s.')
+        hint('Use the links above to change these settings in OAIY Desktop. Aokie uses the voice and model you select there.')
     );
     return html.join('');
   }

@@ -183,6 +183,37 @@ await app.refreshOaiyStatus();
 assert.match(element('settings-body').innerHTML, /data-nav="hours">receptionist</);
 assert.match(element('settings-body').innerHTML, /data-nav="engines">engine-model · ready</);
 assert.equal(rootClasses.has('rcp-no-nav'), false);
+// Lightweight voices are hosted by OAIY. A CPU fallback stays green and
+// affects only its own device. Older hosts supply no device information.
+assert.equal(element('call-speech').innerHTML, '');
+const preset = { chosen: 'Serena', backend: 'webgpu', status: 'running', installed: true, devices: { stt: 'webgpu', tts: 'cpu' } };
+oaiyStatus = { voice: preset };
+await app.refreshOaiyStatus();
+assert.match(element('call-speech').innerHTML, /Lightweight WebGPU/);
+assert.match(element('call-speech').innerHTML, /Serena · This computer/);
+assert.match(element('call-speech').innerHTML, /Hearing<\/small><strong>WebGPU/);
+assert.match(element('call-speech').innerHTML, /Speaking<\/small><strong>CPU fallback/);
+assert.match(element('call-speech').innerHTML, /data-nav="services">Manage voice/);
+assert.equal(element('hero-headline').textContent, 'Ready for calls');
+oaiyStatus = { voice: { ...preset, status: 'stopped', installed: false } };
+await app.refreshOaiyStatus();
+assert.match(element('call-speech').innerHTML, /Install in Services/);
+assert.doesNotMatch(element('call-speech').innerHTML, /Hearing|starts when/i);
+assert.equal(element('hero-headline').textContent, 'Not ready for calls');
+assert.match(element('hero-sub').textContent, /OAIY Voice is not installed/);
+assert.doesNotMatch(element('settings-body').innerHTML, /starts for calls/);
+oaiyStatus = { voice: { ...preset, backend: 'cpu', status: 'stopped' } };
+await app.refreshOaiyStatus();
+assert.match(element('call-speech').innerHTML, /Lightweight CPU/);
+assert.match(element('call-speech').innerHTML, /Starts when a call rings/);
+assert.doesNotMatch(element('call-speech').innerHTML, /CPU fallback/);
+assert.equal(element('hero-headline').textContent, 'Ready for calls');
+oaiyStatus = { voice: { remote: true, preset: true, chosen: 'Serena' } };
+await app.refreshOaiyStatus();
+assert.match(element('call-speech').innerHTML, /Paired computer/);
+assert.doesNotMatch(element('call-speech').innerHTML, /WebGPU|CPU/);
+assert.doesNotMatch(element('readiness').innerHTML, /OAIY Voice running/);
+assert.doesNotMatch(oaiy.speechSummary({ voice: { ...preset, chosen: '<script>', devices: { stt: '<script>' } } }), /<script>/);
 oaiyStatus = { voice: null, llm: { running: false, state: null, resident: null } };
 await app.refreshOaiyStatus();
 assert.match(element('settings-body').innerHTML, /Chosen in Hours &amp; Services/);
@@ -284,7 +315,7 @@ assert.equal(app.disconnectWarning(), '');
 const settingsSource = await readFile(new URL('tabs/settings.js', base), 'utf8');
 vm.runInContext(settingsSource.replace(/\}\)\(\);\s*$/, `
   window.testSettings = { settingsPatch, withAokieDefaults, personalGreeting, DEFAULT_GREETING, shortAllowedText, fieldWords,
-    formFor(bag) { baseline = withAokieDefaults(bag); settings = withAokieDefaults(bag); return formHtml(); },
+    formFor(bag, host = null) { baseline = withAokieDefaults(bag); settings = withAokieDefaults(bag); oaiyStatus = host; return formHtml(); },
     noticeAfterBump(changed) { loaded = true; appManaged = false; configVersion = 1; noteConfigVersion(2, false, changed); return appManagedNoticeHtml(); } };
 })();`), context);
 const settings = window.testSettings;
@@ -326,6 +357,11 @@ for (const [greeting, name, said] of [
   assert.match(elsewhere, /no voice of its own there/);
   assert.match(elsewhere, /data-act="set-route-oaiy"/);
   const toOaiy = settings.formFor(oaiyBag);
+  const mixed = settings.formFor(oaiyBag, { voice: preset });
+  assert.match(mixed, /Lightweight WebGPU/);
+  assert.match(mixed, /CPU fallback/);
+  assert.match(mixed, /Lightweight CPU keeps GPU memory free/);
+  assert.doesNotMatch(settings.formFor({ aiReceptionist: false }, { voice: preset }), /CPU fallback/);
   assert.match(toOaiy, /Calls go to OAIY/);
   assert.doesNotMatch(toOaiy, /no speech of its own|data-act="set-route-oaiy"|data-bool="aiReceptionist"/);
   for (const form of [elsewhere, toOaiy]) {

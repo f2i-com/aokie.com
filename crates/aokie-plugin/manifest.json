@@ -2,7 +2,7 @@
   "schemaVersion": 4,
   "id": "aokie",
   "name": "Aokie Phone Bridge",
-  "version": "0.0.9",
+  "version": "0.0.10",
   "publisher": "Aokie",
   "description": "Phone bridge for OAIY and FormLogic Desktop: your phone's calls, texts and contacts through a USB Bluetooth dongle (HFP/SCO, MAP SMS, PBAP). Emits aokie.* call/SMS/dongle events and serves the aokie connector command surface.",
   "pluginApiVersion": 1,
@@ -281,12 +281,12 @@
         "id": "speech",
         "kind": "requirements",
         "title": "Hearing and speaking",
-        "description": "What the receptionist runs on this computer to hear callers, think, and speak.",
+        "description": "Choose a speech engine in Services → OAIY Voice. For local English calls, Lightweight WebGPU switches to CPU when needed. Lightweight CPU keeps GPU memory free.",
         "requires": [
           {
             "kind": "service",
             "id": "oaiy-voice",
-            "why": "Hears callers and speaks the replies, on this computer."
+            "why": "Both lightweight modes use Serena. Choose Standard for a custom voice clip."
           },
           {
             "kind": "engineModel",
