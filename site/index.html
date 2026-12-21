@@ -1,0 +1,485 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Aokie — Your AI receptionist for OAIY and FormLogic</title>
+    <meta
+      name="description"
+      content="Pair your existing mobile over Bluetooth. Let OAIY answer business calls and send requests, messages and transcripts to your SoftN apps in FormLogic."
+    />
+    <meta name="theme-color" content="#faf9ff" />
+    <link rel="icon" href="assets/mark.svg" />
+    <link rel="preload" href="assets/plus-jakarta-sans-latin.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="stylesheet" href="style.css" />
+    <script src="app.js" defer></script>
+  </head>
+  <body id="top">
+    <svg xmlns="http://www.w3.org/2000/svg" class="icon-set" aria-hidden="true">
+      <symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7" /></symbol>
+      <symbol id="out" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13" /></symbol>
+      <symbol id="down" viewBox="0 0 24 24"><path d="M12 4v16m-7-7 7 7 7-7" /></symbol>
+      <symbol id="bt" viewBox="0 0 24 24"><path d="m6 6 12 12-6 4V2l6 4L6 18" /></symbol>
+      <symbol id="call" viewBox="0 0 24 24">
+        <path
+          fill="currentColor"
+          stroke="none"
+          d="M2 6C2 4 4.8 1 6.4 1c1.1 0 4 5.4 4 6.2s-2.7 2.4-2.7 3c0 1.1 5.2 6.3 6.3 6.3.6 0 2.1-2.8 3.1-2.8s6 3.2 6 4.1c0 2-3 4.6-5.2 4.6C11.7 22.3 2 12.3 2 6Z"
+        />
+      </symbol>
+      <symbol id="play" viewBox="0 0 24 24">
+        <path
+          fill="currentColor"
+          stroke="none"
+          d="M5 4a1.9 1.9 0 0 1 2.9-1.7l13.2 8a2 2 0 0 1 0 3.4l-13.2 8A1.9 1.9 0 0 1 5 20Z"
+        />
+      </symbol>
+      <symbol id="pause" viewBox="0 0 24 24"><path stroke-width="5" d="M7 5v14M17 5v14" /></symbol>
+      <symbol id="restart" viewBox="0 0 24 24"><path d="M3 11a9 9 0 1 1 2 7M3 4v7h7" /></symbol>
+      <symbol id="check" viewBox="0 0 24 24"><path d="m5 12 4 4 10-10" /></symbol>
+      <symbol id="calendar" viewBox="0 0 24 24">
+        <rect x="3" y="5" width="18" height="16" rx="3" />
+        <path d="M8 3v4m8-4v4M4 10h16m-12 5 2.6 2.5L16 13" />
+      </symbol>
+      <symbol id="audio" viewBox="0 0 24 24">
+        <path d="m11 4-6 5H2v6h3l6 5zm4 5a5 5 0 0 1 0 6m3-10a10 10 0 0 1 0 14" />
+      </symbol>
+      <symbol id="silent" viewBox="0 0 24 24"><path d="m11 4-6 5H2v6h3l6 5zm5 5 6 6m0-6-6 6" /></symbol>
+      <symbol id="x" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6" /></symbol>
+      <symbol id="menu" viewBox="0 0 24 24"><path d="M3 8h18M3 16h18" /></symbol>
+      <symbol id="phone" viewBox="0 0 24 24">
+        <rect x="6" y="1.5" width="12" height="21" rx="2.5" />
+        <path d="M11 19h2" />
+      </symbol>
+      <symbol id="wave" viewBox="0 0 24 24"><path d="M2 10v4m5-9v14m5-17v20m5-15v10m5-7v4" /></symbol>
+      <symbol id="app" viewBox="0 0 24 24">
+        <rect x="3" y="3" width="7" height="7" rx="1.5" />
+        <rect x="14" y="14" width="7" height="7" rx="1.5" />
+        <rect x="14" y="3" width="7" height="7" rx="1.5" />
+        <rect x="3" y="14" width="7" height="7" rx="1.5" />
+      </symbol>
+      <symbol id="cut" viewBox="0 0 24 24">
+        <circle cx="6" cy="6" r="3.3" />
+        <circle cx="6" cy="18" r="3.3" />
+        <path d="m8.5 8.5 12 12m-12-5 12-12" />
+      </symbol>
+      <symbol id="food" viewBox="0 0 24 24"><path d="M2 17h20M4 17a8 8 0 0 1 16 0m-8-8V5m-2 0h4M5 20h14" /></symbol>
+      <symbol id="paw" viewBox="0 0 24 24">
+        <path d="M12 11c-3 0-6 4-6 7s3 3 6 2c3 1 6 1 6-2s-3-7-6-7Z" />
+        <ellipse cx="8.5" cy="5.5" rx="1.5" ry="2.2" />
+        <ellipse cx="15.5" cy="5.5" rx="1.5" ry="2.2" />
+        <circle cx="3.3" cy="10.5" r="1.5" />
+        <circle cx="20.7" cy="10.5" r="1.5" />
+      </symbol>
+    </svg>
+    <header class="wrap">
+      <a class="brand" href="#top" aria-label="Aokie home"
+        ><img src="assets/mark.svg" width="42" height="42" alt="" />Aokie</a
+      >
+      <nav id="nav" aria-label="Main">
+        <a href="#how">How it works</a><a href="#apps">SoftN apps</a><button data-demo>Demo</button
+        ><a href="#faq">FAQ</a>
+      </nav>
+      <a class="btn dark" href="https://formlogic.com/aokie"
+        >Get started <svg class="ic" aria-hidden="true"><use href="#out" /></svg
+      ></a>
+      <button class="icon-btn nav-btn" aria-label="Menu" aria-expanded="false" aria-controls="nav">
+        <svg class="ic" aria-hidden="true"><use href="#menu" /></svg>
+      </button>
+    </header>
+    <main>
+      <section class="hero wrap">
+        <div class="intro">
+          <div class="tag">
+            <svg class="ic" aria-hidden="true"><use href="#bt" /></svg> Bluetooth phone bridge
+          </div>
+          <h1>
+            Meet your AI<br /><em
+              >receptionist.<svg aria-hidden="true" viewBox="0 0 414 28">
+                <path d="M4 23Q185 -8 403 18Q414 20 407 23Q201 8 6 27Z" /></svg
+            ></em>
+          </h1>
+          <p>
+            Keep your number. Pair your phone over Bluetooth. OAIY answers calls, and Aokie sends requests to your
+            SoftN apps in FormLogic.
+          </p>
+          <div class="hero-actions">
+            <button class="btn primary" data-demo>
+              <svg class="ic" aria-hidden="true"><use href="#play" /></svg> Play demo <small>0:26</small>
+            </button>
+            <a href="#how"
+              >How it works <svg class="ic" aria-hidden="true"><use href="#down" /></svg
+            ></a>
+          </div>
+        </div>
+        <div class="art">
+          <div aria-hidden="true">
+            <svg class="orbit" viewBox="0 0 600 600" fill="none">
+              <ellipse
+                cx="302"
+                cy="303"
+                rx="271"
+                ry="253"
+                stroke="#b49cec"
+                stroke-width="1.6"
+                stroke-dasharray="5 8"
+                transform="rotate(-34 302 303)"
+              />
+              <path
+                d="M519 89l14-30m9 43 26-17m-15 38 23-4M81 386l-23-9m37-15-23-20"
+                stroke="#332250"
+                stroke-width="6"
+                stroke-linecap="round"
+              />
+              <path
+                d="M256 16q4 24 24 26-20 4-24 27-3-23-23-27 20-3 23-26Z"
+                fill="#ffbf32"
+                stroke="#ffbf32"
+                stroke-linejoin="round"
+                stroke-width="5"
+              />
+              <path d="M92 253q4 23 23 27-19 5-23 27-5-22-24-27 19-4 24-27Z" fill="#9164ff" />
+              <circle cx="143" cy="242" r="5.5" fill="#bca2fe" />
+              <circle cx="438" cy="530" r="6" fill="#8150fd" />
+              <path d="M530 255q4 20 21 23-17 4-21 24-3-20-20-24 17-3 20-23Z" fill="#ffbf32" />
+            </svg>
+            <div class="bt-badge">
+              <svg class="ic" aria-hidden="true"><use href="#bt" /></svg>
+            </div>
+            <img alt="" class="receiver" width="1260" height="1260" src="assets/hello.webp" fetchpriority="high" />
+            <div class="float-card ringing">
+              <span class="ico"
+                ><svg class="ic" aria-hidden="true"><use href="#call" /></svg
+              ></span>
+              <div><small>Incoming call</small><b>Sam Taylor</b></div>
+              <span class="bars" aria-hidden="true"></span>
+            </div>
+            <div class="float-card request">
+              <span class="ico"
+                ><svg class="ic" aria-hidden="true"><use href="#calendar" /></svg
+              ></span>
+              <div><small>FormLogic</small><b>Haircut request</b><span>Friday · 10:00 AM</span></div>
+              <span class="tick"
+                ><svg class="ic" aria-hidden="true"><use href="#check" /></svg
+              ></span>
+            </div>
+            <span class="shadow"></span>
+          </div>
+          <button hidden class="icon-btn motion-btn" aria-label="Pause animation">
+            <svg class="ic" aria-hidden="true"><use href="#pause" /></svg>
+          </button>
+        </div>
+      </section>
+      <section id="how">
+        <div class="wrap">
+          <div class="eyebrow">How it works</div>
+          <h2>From first ring to <em>follow-up.</em></h2>
+          <div class="steps">
+            <article>
+              <div class="step-graphic pair">
+                <span
+                  ><svg class="ic" aria-hidden="true"><use href="#phone" /></svg></span
+                ><i></i
+                ><span
+                  ><svg class="ic" aria-hidden="true"><use href="#bt" /></svg></span
+                ><i></i><img alt="Aokie" src="assets/mark.svg" />
+              </div>
+              <h3>Pair your phone</h3>
+              <p>
+                Install Aokie in <a href="https://oaiy.com/desktop.html">OAIY Desktop</a>. Pair your Android or iPhone
+                with a dedicated USB Bluetooth adapter on your computer. Your number stays put.
+              </p>
+              <button class="shot-link" data-shot="0">
+                See phone setup <svg class="ic" aria-hidden="true"><use href="#arrow" /></svg>
+              </button>
+            </article>
+            <article>
+              <div class="step-graphic speak">
+                <span
+                  ><svg class="ic" aria-hidden="true"><use href="#call" /></svg></span
+                ><span class="bars" aria-hidden="true"></span
+                ><span
+                  ><svg class="ic" aria-hidden="true"><use href="#wave" /></svg
+                ></span>
+              </div>
+              <h3>Let OAIY pick up</h3>
+              <p>
+                Set a greeting, add your business hours and choose which calls to answer. OAIY listens, talks to your
+                caller and collects the details you need.
+              </p>
+              <button class="shot-link" data-shot="1">
+                See OAIY call controls <svg class="ic" aria-hidden="true"><use href="#arrow" /></svg>
+              </button>
+            </article>
+            <article>
+              <div class="step-graphic send">
+                <span
+                  ><svg class="ic" aria-hidden="true"><use href="#wave" /></svg></span
+                ><i></i
+                ><span
+                  ><svg class="ic" aria-hidden="true"><use href="#calendar" /></svg></span
+                ><i></i
+                ><span
+                  ><svg class="ic" aria-hidden="true"><use href="#app" /></svg
+                ></span>
+              </div>
+              <h3>Open your front desk</h3>
+              <p>
+                Aokie sends call events to <a href="https://formlogic.com/aokie">FormLogic</a>. Review requests and
+                transcripts in your connected SoftN app before confirming a booking.
+              </p>
+              <button class="shot-link" data-shot="2">
+                See the SoftN app <svg class="ic" aria-hidden="true"><use href="#arrow" /></svg>
+              </button>
+            </article>
+          </div>
+          <button class="textlink" data-demo>
+            <svg class="ic" aria-hidden="true"><use href="#play" /></svg> Hear a sample call with captions
+          </button>
+        </div>
+      </section>
+      <section id="apps" class="wrap">
+        <div class="eyebrow">Try the front desk</div>
+        <h2>What happens <em>after the call?</em></h2>
+        <p class="lede">Pick a business and try the next step in its SoftN app.</p>
+        <div class="switches" role="group" aria-label="Business examples">
+          <button aria-pressed="true" data-app="0">
+            <svg class="ic" aria-hidden="true"><use href="#cut" /></svg> Hair salon
+          </button>
+          <button aria-pressed="false" data-app="1">
+            <svg class="ic" aria-hidden="true"><use href="#paw" /></svg> Dog walking
+          </button>
+          <button aria-pressed="false" data-app="2">
+            <svg class="ic" aria-hidden="true"><use href="#food" /></svg> Takeaway
+          </button>
+        </div>
+        <div class="desk">
+          <aside>
+            <div class="desk-title">
+              <svg class="ic" aria-hidden="true"><use href="#wave" /></svg> Aokie <small>Simulation</small>
+            </div>
+            <div class="desk-label">Call transcript</div>
+            <div id="chat"></div>
+            <div class="sent">
+              <svg class="ic" aria-hidden="true"><use href="#check" /></svg> Sent to FormLogic
+            </div>
+            <code id="event"></code>
+          </aside>
+          <div class="inbox">
+            <div class="desk-title">
+              <svg class="ic" aria-hidden="true"><use href="#app" /></svg> FormLogic <span>/</span>
+              <span id="business"></span>
+            </div>
+            <div class="desk-label">SoftN app · <span id="queue"></span></div>
+            <div class="record">
+              <div class="record-head">
+                <h3 id="subject"></h3>
+                <span id="state"></span>
+              </div>
+              <dl id="fields"></dl>
+              <p id="review" aria-live="polite"></p>
+              <div class="record-actions">
+                <button class="btn primary" id="action"></button
+                ><button class="icon-btn" id="reset" aria-label="Reset this example" title="Reset this example">
+                  <svg class="ic" aria-hidden="true"><use href="#restart" /></svg>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+        <p class="fine">These examples use fictional calls. No phone connects and no records leave this page.</p>
+      </section>
+      <section class="wrap faq" id="faq">
+        <div>
+          <div class="eyebrow">FAQ</div>
+          <h2>
+            Good to<br />
+            <em>know.</em>
+          </h2>
+        </div>
+        <div>
+          <details open>
+            <summary>Is Aokie open source?</summary>
+            <p>
+              Aokie is proprietary and source-available. It isn’t open source. You can
+              <a href="https://github.com/f2i-com/aokie.com">read the source</a>. The Aokie integration is included
+              with <a href="https://formlogic.com/#pricing">paid FormLogic plans</a>.
+            </p>
+          </details>
+          <details>
+            <summary>Which phones and computers work?</summary>
+            <p>
+              Start with Windows 10 or 11 (x64), an Android phone or iPhone with Bluetooth hands-free calling and a
+              supported USB Bluetooth adapter dedicated to Aokie. Built-in Bluetooth alone can’t carry call audio.
+              This is a hardware beta, with beta builds for Apple silicon and Linux too.
+              <a href="https://github.com/f2i-com/aokie.com/blob/main/docs/HARDWARE.md">Check hardware support</a>
+              before changing any drivers.
+            </p>
+          </details>
+          <details>
+            <summary>Do I need a new number?</summary>
+            <p>
+              No. Customers call your existing mobile number as usual. Your phone handles the call and Aokie carries
+              the audio over Bluetooth to OAIY Desktop. Keep your mobile within Bluetooth range of the computer.
+            </p>
+          </details>
+          <details>
+            <summary>What gets shared with FormLogic?</summary>
+            <p>
+              You select permissions for Bluetooth, contacts, texts, transcription and recording. Calls and
+              appointment requests can be shared with your business app. Check who can see those records before
+              sharing. Auto-answer and outbound calls are opt-in.
+            </p>
+          </details>
+          <details>
+            <summary>How do I connect my SoftN app?</summary>
+            <p>
+              As the app owner in FormLogic, go to Overview → Aokie receptionist → Set up Aokie. Choose a receptionist
+              or install the starter. Review permissions, share the records you need, then configure your greeting and
+              business details.
+            </p>
+          </details>
+        </div>
+      </section>
+      <section class="wrap start">
+        <div>
+          <h2>Ready to say hello?</h2>
+          <p>Connect Aokie with OAIY Desktop and a paid FormLogic plan.</p>
+        </div>
+        <a class="btn" href="https://formlogic.com/aokie"
+          >Get started <svg class="ic" aria-hidden="true"><use href="#out" /></svg
+        ></a>
+      </section>
+    </main>
+    <footer class="wrap">
+      <a class="brand" href="#top" aria-label="Aokie home"
+        ><img src="assets/mark.svg" width="42" height="42" alt="" />Aokie</a
+      >
+      <div>Proprietary · Source available · Not open source</div>
+      <a href="https://oaiy.com/desktop.html">OAIY</a><a href="https://formlogic.com/">FormLogic</a
+      ><a href="https://github.com/f2i-com/aokie.com"
+        >Source <svg class="ic" aria-hidden="true"><use href="#out" /></svg
+      ></a>
+    </footer>
+    <dialog id="gallery" aria-labelledby="shot-title">
+      <div class="demo-head">
+        <h2 id="shot-title"></h2>
+        <button class="icon-btn" aria-label="Close screenshot" id="close-shot">
+          <svg class="ic" aria-hidden="true"><use href="#x" /></svg>
+        </button>
+      </div>
+      <a id="large-shot" target="_blank" rel="noopener" aria-label="View full-size screenshot in a new tab"
+        ><img id="screenshot" alt=""
+      /></a>
+      <div id="gallery-end">
+        <p id="shot-detail" aria-live="polite"></p>
+        <div>
+          <button class="icon-btn" aria-label="Previous screenshot" id="prev-shot">
+            <svg class="ic" aria-hidden="true"><use href="#arrow" /></svg>
+          </button>
+          <span id="counter"></span>
+          <button class="icon-btn" aria-label="Next screenshot" id="next-shot">
+            <svg class="ic" aria-hidden="true"><use href="#arrow" /></svg>
+          </button>
+        </div>
+      </div>
+    </dialog>
+    <dialog id="demo" aria-labelledby="demo-title">
+      <div class="demo-head">
+        <h2 id="demo-title"><img src="assets/mark.svg" width="31" height="31" alt="" /> Aokie demo</h2>
+        <button class="icon-btn" id="close" aria-label="Close demo">
+          <svg class="ic" aria-hidden="true"><use href="#x" /></svg>
+        </button>
+      </div>
+      <audio id="narration" src="audio/aokie.mp3" preload="auto"></audio>
+      <div class="stage">
+        <div class="scene">
+          <strong>Pair over Bluetooth</strong>
+          <div class="scene-art">
+            <div class="node">
+              <svg class="ic" aria-hidden="true"><use href="#phone" /></svg><b>Your phone</b>
+            </div>
+            <i></i>
+            <div class="signal">
+              <svg class="ic" aria-hidden="true"><use href="#bt" /></svg>
+            </div>
+            <i></i>
+            <div class="node"><img src="assets/mark.svg" alt="" /><b>Aokie</b></div>
+          </div>
+          <code>aokie.phone.connected</code>
+        </div>
+        <div class="scene" hidden>
+          <strong>Incoming call</strong>
+          <div class="scene-art">
+            <div class="call-box">
+              <span class="ico"
+                ><svg class="ic" aria-hidden="true"><use href="#call" /></svg
+              ></span>
+              <div><b>Sam Taylor</b><span>OAIY Front desk</span></div>
+              <span class="bars" aria-hidden="true"></span>
+            </div>
+          </div>
+          <code>aokie.call.incoming</code>
+        </div>
+        <div class="scene" hidden>
+          <strong>Sam Taylor</strong>
+          <div class="scene-art">
+            <div class="avatar">ST</div>
+            <span class="bars" aria-hidden="true"></span>
+          </div>
+          <code>aokie.call.answered</code>
+        </div>
+        <div class="scene" hidden>
+          <strong>OAIY Front desk</strong>
+          <div class="scene-art">
+            <span class="bars" aria-hidden="true"></span><img class="mini" src="assets/hello.webp" alt="" />
+          </div>
+          <code>aokie.call.turn.final</code>
+        </div>
+        <div class="scene" hidden>
+          <strong>Appointment requested</strong>
+          <div class="scene-art">
+            <div class="node"><img src="assets/mark.svg" alt="" /><b>Aokie</b></div>
+            <i></i>
+            <div class="signal">
+              <svg class="ic" aria-hidden="true"><use href="#calendar" /></svg>
+            </div>
+            <i></i>
+            <div class="node">
+              <svg class="ic" aria-hidden="true"><use href="#app" /></svg><b>FormLogic</b>
+            </div>
+          </div>
+          <code>aokie.appointment.requested</code>
+        </div>
+        <div class="scene" hidden>
+          <strong>SoftN · Salon front desk</strong>
+          <div class="scene-art">
+            <div class="call-box">
+              <span class="ico"
+                ><svg class="ic" aria-hidden="true"><use href="#calendar" /></svg
+              ></span>
+              <div><b>Sam · Haircut</b><span>Friday · 10:00 AM</span></div>
+            </div>
+          </div>
+          <button class="btn primary" id="open-record">
+            Review request <svg class="ic" aria-hidden="true"><use href="#arrow" /></svg>
+          </button>
+        </div>
+      </div>
+      <div id="caption" aria-live="polite"></div>
+      <div class="player">
+        <button class="icon-btn" id="toggle" aria-label="Play">
+          <svg class="ic" aria-hidden="true"><use href="#play" /></svg>
+        </button>
+        <span class="time">0:00</span>
+        <input type="range" id="seek" aria-label="Demo position" step=".01" min="0" max="26.164" value="0" />
+        <span class="time">0:26</span>
+        <button class="icon-btn" id="sound" aria-label="Mute">
+          <svg class="ic" aria-hidden="true"><use href="#audio" /></svg>
+        </button>
+        <button class="icon-btn" id="cc" aria-pressed="true" aria-label="CC subtitles">CC</button>
+      </div>
+      <div id="audio-status" role="status"></div>
+    </dialog>
+  </body>
+</html>

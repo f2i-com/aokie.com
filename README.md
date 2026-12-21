@@ -7,6 +7,7 @@
   <a href="docs/HARDWARE.md">Supported hardware</a> ·
   <a href="#build-from-source">Build from source</a> ·
   <a href="docs/README.md">Documentation</a> ·
+  <a href="docs/LANDING_PAGE.md">Landing page demo</a> ·
   <a href="https://formlogic.com/aokie">Setup guide</a>
 </p>
 
