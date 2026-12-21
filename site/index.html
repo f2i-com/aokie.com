@@ -217,8 +217,8 @@
               </div>
               <h3>Let OAIY pick up</h3>
               <p>
-                Set a greeting, add your business hours and choose which calls to answer. OAIY listens, talks to your
-                caller and collects the details you need.
+                Choose a greeting and set your hours. With <a href="#voice">lightweight voice</a>, OAIY can hear
+                callers and speak back in English using your computer’s GPU or CPU.
               </p>
               <button class="shot-link" data-shot="1">
                 See OAIY call controls <svg class="ic" aria-hidden="true"><use href="#arrow" /></svg>
@@ -319,6 +319,19 @@
               with <a href="https://formlogic.com/#pricing">paid FormLogic plans</a>.
             </p>
           </details>
+          <details id="voice" open>
+            <summary>Can OAIY handle calls without a dedicated GPU?</summary>
+            <p>
+              Yes. In <a href="https://oaiy.com/desktop.html">OAIY Desktop</a>, open Services → OAIY Voice.
+              Choose Lightweight WebGPU for English recognition and the Serena voice.
+              Hearing and speaking switch to CPU independently when needed.
+              Choose Lightweight CPU to leave the GPU free, or Standard to use a custom clip.
+            </p>
+            <p>
+              In Aokie, open Overview to see which devices handle each part of the call.
+              The speech files are about 17 MB. WebGPU adds a small runtime. The Front desk agent also needs a language model.
+            </p>
+          </details>
           <details>
             <summary>Which phones and computers work?</summary>
             <p>
@@ -326,7 +339,8 @@
               supported USB Bluetooth adapter dedicated to Aokie. Built-in Bluetooth alone can’t carry call audio.
               This is a hardware beta, with beta builds for Apple silicon and Linux too.
               <a href="https://github.com/f2i-com/aokie.com/blob/main/docs/HARDWARE.md">Check hardware support</a>
-              before changing any drivers.
+              before changing any drivers. Get the
+              <a href="https://github.com/f2i-com/aokie.com/releases">managed beta plugin</a> for your system.
             </p>
           </details>
           <details>
@@ -404,7 +418,7 @@
           <svg class="ic" aria-hidden="true"><use href="#x" /></svg>
         </button>
       </div>
-      <audio id="narration" src="audio/aokie.mp3" preload="auto"></audio>
+      <audio id="narration" data-src="audio/aokie.mp3" preload="auto"></audio>
       <div class="stage">
         <div class="scene">
           <strong>Pair over Bluetooth</strong>

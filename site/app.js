@@ -20,6 +20,7 @@ function icon(button, name, label) {
 
 const nav = one('#nav');
 const menu = one('.nav-btn');
+one('a[href="#voice"]').addEventListener('click', () => { one('#voice').open = true; });
 function showMenu(open) {
   nav.classList.toggle('open', open);
   menu.setAttribute('aria-expanded', String(open));
@@ -215,6 +216,12 @@ const cues = [
 ];
 const demo = one('#demo');
 const audio = one('#narration');
+// Some media backends never finish initializing when no output exists.
+// Keep the page and all controls usable while narration loads.
+function loadNarration() {
+  if (!audio.src) audio.src = audio.dataset.src;
+}
+window.addEventListener('load', loadNarration, { once: true });
 // Static preview servers can omit byte ranges. Only switch to a local
 // object URL when the browser cannot seek the original recording.
 audio.addEventListener(
@@ -257,6 +264,7 @@ let silent = false;
 let elapsed = 0;
 let start = 0;
 let frame;
+let lastProgress = 0;
 
 function update(time) {
   elapsed = Math.min(time, duration);
@@ -274,6 +282,12 @@ function update(time) {
 
 function tick() {
   if (!playing) return;
+  // A device may leave play() pending forever, even without an error.
+  // Carry on from the current caption without skipping ahead.
+  if (!silent) {
+    if (audio.currentTime !== elapsed) lastProgress = performance.now();
+    else if (performance.now() - lastProgress > 3000) fallback();
+  }
   update(silent ? (performance.now() - start) / 1000 : audio.currentTime);
   if (elapsed >= duration || (audio.ended && !silent)) {
     update(duration);
@@ -302,12 +316,14 @@ function fallback() {
 }
 
 function position(time) {
+  lastProgress = performance.now();
   update(time);
   if (silent) start = performance.now() - time * 1000;
   else audio.currentTime = time;
 }
 
 function startDemo() {
+  lastProgress = performance.now();
   if (elapsed >= duration - 0.05) position(0);
   playing = true;
   demo.classList.remove('paused');
@@ -324,6 +340,7 @@ for (const button of all('[data-demo]')) {
   button.onclick = () => {
     if (nav.contains(button) && menu.offsetWidth) menu.focus();
     showMenu(false);
+    loadNarration();
     position(0);
     demo.showModal();
     startDemo();

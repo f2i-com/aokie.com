@@ -15,6 +15,9 @@ const el = (s) => page.locator(s);
 try {
   await page.goto(url);
   await page.evaluate(() => document.fonts.ready);
+  await el('#voice summary').click();
+  await el('a[href="#voice"]').click();
+  assert.ok(await el('#voice').evaluate(d => d.open && d.textContent.includes('Lightweight WebGPU')));
   for (const width of [320, 360, 390, 600, 768, 850, 851, 1024, 1200, 1440]) {
     await page.setViewportSize({ width, height: 844 });
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
@@ -86,6 +89,13 @@ try {
     assert.ok((await el('.receiver').getAttribute('src')).endsWith('/ring.webp'));
   }
   if (engine === 'chromium' && /^https?:/.test(url)) {
+    // A hung audio device should also switch to the subtitle clock.
+    await page.reload();
+    await page.evaluate(() => { document.querySelector('audio').play = () => new Promise(() => {}); });
+    await el('.hero [data-demo]').click();
+    await page.waitForFunction(() => document.querySelector('#seek').valueAsNumber > 0.1);
+    assert.match(await el('#audio-status').textContent(), /subtitles/);
+    await page.keyboard.press('Escape');
     await page.route('**/audio/aokie.mp3', (route) => route.abort());
     await page.reload();
     await el('.hero [data-demo]').click();
