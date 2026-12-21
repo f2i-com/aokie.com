@@ -77,6 +77,8 @@ try {
     console.log(engine, width, fallback || 'audio, seeking and captions OK');
   }
   if (engine === 'chromium') {
+    // The last action takes us to the desk. Motion loads on entering the hero.
+    await el('.receiver').scrollIntoViewIfNeeded();
     await page.emulateMedia({ reducedMotion: 'no-preference' });
     await el('.motion-btn').click();
     assert.ok((await el('.receiver').getAttribute('src')).endsWith('/hello.webp'));

@@ -1,0 +1,8 @@
+# Serve the static site on Apache, including builds without WebP in mime.types.
+Options -Indexes
+AddType image/webp .webp
+<IfModule mod_headers.c>
+    <FilesMatch "\.(html|css|js)$">
+        Header set Cache-Control "no-cache"
+    </FilesMatch>
+</IfModule>

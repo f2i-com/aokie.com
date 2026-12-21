@@ -6,6 +6,8 @@ The [site](../site/index.html) is a static site with no build step. Serve the co
 
 From the repository root, run `python -m http.server 4178 --bind 127.0.0.1 --directory site` and open [the local preview](http://127.0.0.1:4178/). A static host should serve MP3 as `audio/mpeg`, WebP as `image/webp` and WOFF2 as `font/woff2`. Enable byte ranges so the browser can seek without downloading the recording a second time.
 
+Include the hidden `.htaccess` file on Apache hosts. It disables directory listings, registers WebP and asks browsers to revalidate HTML, CSS and JavaScript.
+
 - **Play demo** opens a 26-second walkthrough. The narration begins on a user gesture. The audio clock drives the six scenes and their speaker-labelled captions. When audio fails, a silent timer keeps the captions running.
 - **How it works** opens full screenshots of the plugin and hosted app. The four PNGs come from [the README captures](readme-assets/README.md) and contain fictional data.
 - **SoftN apps** lets visitors review a salon request, confirm a walk or create a kitchen ticket. The reset button only resets the selected business. Nothing is saved on reload.
