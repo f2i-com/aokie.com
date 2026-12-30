@@ -136,70 +136,10 @@ pub(super) fn looks_like_team_deferral(reply: &str) -> bool {
         && (r.contains("confirm") || r.contains("check") || r.contains("get back"))
 }
 
-/// True when caller text plausibly names a calendar date: a month name on a
-/// word boundary, an ISO date, or a day number with an ordinal suffix
-/// ("21st"). Deliberately loose — a false positive only costs one read-only
-/// lookup — but bounded so "do you do catering?" never triggers.
+/// The fallback may still look up partial dates such as "the 21st".
+#[cfg(any(test, feature = "voice"))]
 pub(super) fn mentions_a_date(text: &str) -> bool {
-    let t = format!(" {} ", text.to_lowercase());
-    const MONTHS: [&str; 12] = [
-        "january",
-        "february",
-        "march",
-        "april",
-        "may",
-        "june",
-        "july",
-        "august",
-        "september",
-        "october",
-        "november",
-        "december",
-    ];
-    for m in MONTHS {
-        if let Some(pos) = t.find(m) {
-            let before_ok = t[..pos]
-                .chars()
-                .next_back()
-                .is_none_or(|c| !c.is_ascii_alphabetic());
-            let after_ok = t[pos + m.len()..]
-                .chars()
-                .next()
-                .is_none_or(|c| !c.is_ascii_alphabetic());
-            if before_ok && after_ok {
-                return true;
-            }
-        }
-    }
-    let chars: Vec<char> = t.chars().collect();
-    for i in 0..chars.len() {
-        if !chars[i].is_ascii_digit() {
-            continue;
-        }
-        // ISO "2026-08-21".
-        let ten: String = chars[i..].iter().take(10).collect();
-        if ten.chars().count() == 10
-            && ten.chars().enumerate().all(|(j, c)| {
-                if j == 4 || j == 7 {
-                    c == '-'
-                } else {
-                    c.is_ascii_digit()
-                }
-            })
-        {
-            return true;
-        }
-        // "21st" / "3rd" / "22nd".
-        let mut k = i;
-        while k < chars.len() && chars[k].is_ascii_digit() {
-            k += 1;
-        }
-        let suf: String = chars[k..].iter().take(2).collect();
-        if k - i <= 2 && matches!(suf.as_str(), "st" | "nd" | "rd" | "th") {
-            return true;
-        }
-    }
-    false
+    crate::calendar::mentions_date(text)
 }
 
 #[cfg(test)]
@@ -263,6 +203,8 @@ pub(super) mod lookup_announcement_tests {
         assert!(dateish("what about twenty first of August?"));
         assert!(dateish("anything on the 21st?"));
         assert!(dateish("availability 2026-08-21"));
+        assert!(dateish("anything tomorrow?"));
+        assert!(dateish("how about Thursday?"));
         assert!(!dateish("do you do catering?"));
         assert!(!dateish("maybe later")); // 'may' inside a word never counts
     }

@@ -5,6 +5,9 @@ use super::*;
 
 #[cfg(aokie_radio)]
 pub(super) struct CallVoiceContext {
+    /// Pin on first use, since the idle context can wait overnight for a call.
+    #[cfg(feature = "voice")]
+    calendar_day: std::sync::OnceLock<chrono::NaiveDate>,
     /// Volatile realtime captions lane (guide §9.2) — one per call epoch;
     /// `None` until the call id is known.
     pub(super) rt_lane: Option<crate::realtime::RealtimeLane>,
@@ -95,11 +98,18 @@ pub(super) struct CallVoiceContext {
 
 #[cfg(aokie_radio)]
 impl CallVoiceContext {
+    #[cfg(feature = "voice")]
+    pub(super) fn today(&self) -> chrono::NaiveDate {
+        *self.calendar_day.get_or_init(|| chrono::Local::now().date_naive())
+    }
+
     /// A brand-new caller's context — the same values every field was
     /// individually reset to at the old per-call boundary.
     pub(super) fn fresh(rt_lane: Option<crate::realtime::RealtimeLane>) -> Self {
         Self {
             rt_lane,
+            #[cfg(feature = "voice")]
+            calendar_day: std::sync::OnceLock::new(),
             consecutive_waits: 0,
             agent_hung_up: false,
             prev_caller_text: String::new(),

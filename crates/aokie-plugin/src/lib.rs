@@ -69,6 +69,7 @@ pub mod screen;
 pub mod speech_plan;
 pub mod speech_wire;
 pub mod conversation_policy;
+mod calendar;
 pub mod transfer;
 #[cfg(feature = "voice")]
 pub mod synth;

@@ -1,8 +1,7 @@
 //! Call-state grounding shared by speculative and final local voice replies.
-use chrono::{Datelike, Duration, NaiveDate};
-use regex::Regex;
+use crate::calendar::{resolve, Selection};
+use chrono::{Duration, NaiveDate};
 use serde_json::Value;
-use std::sync::OnceLock;
 
 pub const TEAM_UNAVAILABLE: &str = "I can't contact the team from this call. No message or callback has been arranged.";
 pub const BOOKING_UNCONFIRMED: &str = "I haven't confirmed a booking. This is only an appointment request.";
@@ -37,47 +36,25 @@ pub fn context(today: NaiveDate, history: &[Value], advice: bool, transfer: bool
         let d = today + Duration::days(offset);
         out.push_str(&format!("{} = {}\n", d.format("%Y-%m-%d"), d.format("%A %-d %B")));
     }
-    if let Some(date) = latest_explicit_date(history, today) {
-        out.push_str(&format!("Latest explicit date in caller speech: {} ({}). Preserve it in readbacks; an explicit correction replaces an earlier date.\n", date, date.format("%A %-d %B")));
+    match latest_selection(history, today) {
+        Selection::Day(date) => out.push_str(&format!("Latest explicit date in caller speech: {} ({}). Preserve it in readbacks and copy {} exactly into any date field or lookup for this day.\n", date, date.format("%A %-d %B"), date)),
+        Selection::Weekday(date, _) => out.push_str(&format!("Caller weekday resolves to {date} ({}). Use this date unless they correct it.\n", date.format("%A"))),
+        Selection::Clarify => out.push_str("The latest date is invalid or unclear. Ask for the exact date. Do not use any earlier day or request a tool.\n"),
+        Selection::Either(a, b) => out.push_str(&format!("Caller would take {a} ({}) or {b} ({}). Either may be looked up. Ask which one before an appointment.\n", a.format("%A"), b.format("%A"))),
+        Selection::Range(a, b) => out.push_str(&format!("Caller requested the range {a} to {b}. Do not choose one day for an appointment without asking.\n")),
+        _ => {}
     }
     out
 }
 
-pub(crate) fn explicit_date(text: &str, today: NaiveDate) -> Option<NaiveDate> {
-    static DATE: OnceLock<Regex> = OnceLock::new();
-    let re = DATE.get_or_init(|| Regex::new(r"(?i)\b(?:(\d{4})-(\d{2})-(\d{2})|(january|february|march|april|may|june|july|august|september|october|november|december)\s+(\d{1,2})(?:st|nd|rd|th)?|(\d{1,2})(?:st|nd|rd|th)?\s+(?:of\s+)?(january|february|march|april|may|june|july|august|september|october|november|december))\b").unwrap());
-    let c = re.captures_iter(text).last()?;
-    if let (Some(y), Some(m), Some(d)) = (c.get(1), c.get(2), c.get(3)) {
-        return NaiveDate::from_ymd_opt(y.as_str().parse().ok()?, m.as_str().parse().ok()?, d.as_str().parse().ok()?);
-    }
-    let month = c.get(4).or(c.get(7))?.as_str().to_lowercase();
-    let month = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"].iter().position(|m| *m == month)? as u32 + 1;
-    let day = c.get(5).or(c.get(6))?.as_str().parse().ok()?;
-    // A month and day with no year is the next one: "January 5th" said on
-    // 20 December is next January, not this year's (which has passed, and
-    // was refused as in the past while the right date was refused as not
-    // what the caller said). 29 February goes to the next year that has it.
-    let this_year = NaiveDate::from_ymd_opt(today.year(), month, day);
-    match this_year {
-        Some(date) if date >= today => Some(date),
-        _ => (1..=8).find_map(|ahead| {
-            NaiveDate::from_ymd_opt(today.year() + ahead, month, day)
-        }),
-    }
-}
-
-fn latest_explicit_date(history: &[Value], today: NaiveDate) -> Option<NaiveDate> {
-    // Stop at the newest date-bearing caller turn, including weekday changes.
-    for m in history.iter().rev().filter(|m| m["role"] == "user") {
-        let text = m["content"].as_str().unwrap_or("");
-        if text.starts_with("[SYSTEM") { continue; }
-        if let Some(date) = explicit_date(text, today) { return Some(date); }
-        let lower = text.to_lowercase();
-        if ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday", "tomorrow", "today"].iter().any(|d| lower.contains(d)) {
-            return None; // Relative or ambiguous correction: use the calendar reference.
-        }
-    }
-    None
+pub(crate) fn latest_selection(history: &[Value], today: NaiveDate) -> Selection {
+    history.iter().rev()
+        .filter(|m| m["role"] == "user")
+        .filter_map(|m| m["content"].as_str())
+        .filter(|text| !text.starts_with("[SYSTEM"))
+        .map(|text| resolve(text, today))
+        .find(|d| *d != Selection::NoDate)
+        .unwrap_or(Selection::NoDate)
 }
 
 /// Last check before a generated sentence reaches speech. Tool markers are
@@ -94,7 +71,13 @@ pub fn guard_sentence(sentence: &str, history: &[Value], today: NaiveDate, advic
     }
     let readback = ["got it", "so that's", "that's for", "your appointment", "you want", "understood", "just to confirm"].iter().any(|s| lower.contains(s));
     if readback {
-        if let (Some(selected), Some(spoken)) = (latest_explicit_date(history, today), explicit_date(sentence, today)) {
+        let spoken = resolve(sentence, today);
+        let selected = latest_selection(history, today);
+        let neither = matches!((selected, spoken.day()), (Selection::Either(a, b), Some(day)) if day != a && day != b);
+        if spoken == Selection::Clarify || selected == Selection::Clarify || neither {
+            return Some("Could you confirm the exact day and month, please?".into());
+        }
+        if let (Some(selected), Some(spoken)) = (selected.day(), spoken.day()) {
             if selected != spoken {
                 return Some(format!("Your requested date is {}.", selected.format("%A, %-d %B")));
             }
@@ -130,6 +113,7 @@ mod tests {
     /// year's, already past. It is the next one.
     #[test]
     fn a_date_without_a_year_is_the_next_one() {
+        let explicit_date = |s: &str, today| resolve(s, today).day();
         let december = NaiveDate::from_ymd_opt(2026, 12, 20).unwrap();
         assert_eq!(explicit_date("January 5th please", december), NaiveDate::from_ymd_opt(2027, 1, 5));
         assert_eq!(explicit_date("the 3rd of January", december), NaiveDate::from_ymd_opt(2027, 1, 3));

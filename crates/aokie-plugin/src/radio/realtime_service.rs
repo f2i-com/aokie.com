@@ -452,6 +452,7 @@ pub(super) fn adopt_resumed_session(
     allow_transfer: bool,
 ) -> RealtimeCallLane {
     let mut lane = RealtimeCallLane::new(session);
+    lane.today = ctx.today();
     lane.allow_transfer_sent = allow_transfer;
     lane.resumed = true;
     // What its start was told after OAIY's stream dropped is said once, to
@@ -874,6 +875,7 @@ pub(super) fn service_realtime_lane(
                             persona,
                             agent_hangup,
                             ctx.reconnect_note.as_ref().map(|note| note.text.as_str()),
+                            ctx.today(),
                         );
                         match spawn_session(
                             crate::realtime_voice::SessionConfig {
@@ -1120,6 +1122,7 @@ pub(super) fn service_realtime_lane(
                                         oaiy_route,
                                         persona,
                                         agent_hangup,
+                                        ctx.today(),
                                     ),
                                     greeting: greeting_text.to_string(),
                                     voice: Some(config.voice.clone()),
@@ -1149,6 +1152,7 @@ pub(super) fn service_realtime_lane(
                                         call.id
                                     );
                                     let mut lane = RealtimeCallLane::new(session);
+                                    lane.today = ctx.today();
                                     lane.allow_transfer_sent = allow_transfer;
                                     lane.while_ringing = !call.is_active() && !call.outbound;
                                     *realtime_lane = Some(lane);
@@ -2119,6 +2123,7 @@ pub(super) fn service_realtime_lane(
                                         persona,
                                         agent_hangup,
                                         lane.reconnect_note.as_deref(),
+                                        lane.today,
                                     )
                                 });
                             // A session that resumes a call the caller was
@@ -2358,20 +2363,8 @@ pub(super) fn service_realtime_lane(
                             tool_call_id, name, arguments,
                         );
                     } else if name == "lookup_business_data" {
-                        let object = arguments.as_object();
-                        let question = object
-                            .filter(|object| {
-                                object.len() == 1 && object.contains_key("question")
-                            })
-                            .and_then(|object| object.get("question"))
-                            .and_then(serde_json::Value::as_str)
-                            .map(str::trim)
-                            .filter(|question| {
-                                !question.is_empty()
-                                    && question.len() <= 500
-                                    && !question.contains('\0')
-                            });
-                        if let Some(question) = question {
+                        let caller = lane.latest_caller_turn.as_ref().map(|(_, text)| text.as_str());
+                        if let Some(question) = lookup_question(&arguments, caller, lane.today) {
                             let from = tracker
                                 .current()
                                 .and_then(|call| call.caller_id.clone())
@@ -2410,7 +2403,7 @@ pub(super) fn service_realtime_lane(
                                 name,
                                 false,
                                 serde_json::json!({
-                                    "error": "The lookup question was missing or invalid."
+                                    "error": "No lookup ran. Check the question and ask the caller to clarify any missing, invalid or conflicting dates before trying again."
                                 }),
                                 true,
                             ));

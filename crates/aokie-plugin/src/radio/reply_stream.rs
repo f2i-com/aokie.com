@@ -90,11 +90,22 @@ pub(super) fn compose_agent_system_prompt(
     cut_context: Option<&str>,
     manager_call: bool,
 ) -> String {
+    compose_agent_system_prompt_at(persona, agent_hangup, cut_context, manager_call, chrono::Local::now().date_naive())
+}
+
+#[cfg(all(aokie_radio, feature = "voice"))]
+pub(super) fn compose_agent_system_prompt_at(
+    persona: &str,
+    agent_hangup: bool,
+    cut_context: Option<&str>,
+    manager_call: bool,
+    today: chrono::NaiveDate,
+) -> String {
     // An explicit "today" anchor: the model has to resolve relative dates
     // ("first Saturday of August", "next Tuesday") both when speaking and
     // when composing lookup questions, and without this line it had nothing
     // to resolve them against but conversational vibes.
-    let today = aokie_core::events::today_spoken_local();
+    let today = today.format("%A %-d %B %Y");
     // The [[MANAGER:]] marker is taught ONLY on manager-number calls (where
     // the marker legitimately routes into the PIN flow). Ordinary calls used
     // to carry the challenge instruction as a deterministic-denial funnel,

@@ -526,7 +526,11 @@ fn prepare(
         if object.len() != 1 || object.get("question").and_then(Value::as_str) != Some(question) {
             return Err("invalid check");
         }
-        Slot::parse(details_arg, lane.today, &desk.schedule)?
+        let slot = Slot::parse(details_arg, lane.today, &desk.schedule)?;
+        if !crate::calendar::matches_lookup(&slot.date, text, lane.today) {
+            return Err("The slot date does not match the caller. Ask which date they mean.");
+        }
+        slot
     } else {
         let generic = matches!(desk.schedule, Schedule::Appointment { .. });
         if !details_arg.as_object().is_some_and(|o| {

@@ -1141,14 +1141,15 @@ fn what_was_said_is_a_fenced_transcript_within_the_briefs_cap() {
     assert!(note.text.chars().count() < 2_600, "{}", note.text.chars().count());
 
     // The brief and the note keep the brief's cap together; a short brief is whole.
-    let capped = realtime_instructions_with_note(true, &"x".repeat(9_000), true, Some(&note.text));
+    let today = chrono::NaiveDate::from_ymd_opt(2026, 12, 31).unwrap();
+    let capped = realtime_instructions_with_note(true, &"x".repeat(9_000), true, Some(&note.text), today);
     assert!(capped.chars().count() <= REALTIME_BRIEF_CHARS, "{}", capped.chars().count());
     assert!(capped.ends_with(&note.text));
-    let short = realtime_instructions_with_note(true, "You are a receptionist.", true, Some(&note.text));
+    let short = realtime_instructions_with_note(true, "You are a receptionist.", true, Some(&note.text), today);
     assert_eq!(short, format!("You are a receptionist.\n\n{}", note.text));
     assert_eq!(
-        realtime_instructions_with_note(true, "You are a receptionist.", true, None),
-        realtime_instructions(true, "You are a receptionist.", true)
+        realtime_instructions_with_note(true, "You are a receptionist.", true, None, today),
+        realtime_instructions(true, "You are a receptionist.", true, today)
     );
 }
 

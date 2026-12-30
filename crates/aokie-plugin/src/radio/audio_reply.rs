@@ -485,17 +485,19 @@ pub(super) fn pump_audio_and_reply(
                             // PEEK the nudge tail (never consume — a
                             // discarded speculation must leave it for the
                             // real reply).
-                            let mut sys = compose_agent_system_prompt(
+                            let today = ctx.today();
+                            let mut sys = compose_agent_system_prompt_at(
                                 &persona_now,
                                 agent_hangup,
                                 ctx.last_cut_context.as_deref(),
                                 is_mgr_call,
+                                today,
                             );
                             let mut grounding_history = ctx.history.clone();
                             grounding_history.push(serde_json::json!({"role":"user","content":cur}));
                             let remote = remote_media.snapshot();
                             sys.push_str(&crate::conversation_policy::context(
-                                chrono::Local::now().date_naive(), &grounding_history,
+                                today, &grounding_history,
                                 remote.consent.assistance_enabled, remote.consent.takeover_enabled,
                             ));
                             let mut messages =

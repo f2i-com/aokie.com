@@ -7,7 +7,8 @@
 //! appointment intent. The resulting record is still only a staff-confirmed
 //! `requested` appointment, never a confirmed booking.
 
-use chrono::{Datelike, Duration, NaiveDate, NaiveTime, Timelike, Weekday};
+use crate::calendar::{resolve, Selection};
+use chrono::{Datelike, Duration, NaiveDate, NaiveTime, Timelike};
 use regex::Regex;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -45,6 +46,71 @@ fn normalized_speech(value: &str) -> String {
         .collect::<Vec<_>>()
         .join(" ")
         .to_lowercase()
+}
+
+const HOURS: [&str; 12] = [
+    "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve",
+];
+
+/// `text` with its spoken times in digits: "one PM" and "1 p m" as "1 pm", "half past two" as "2:30". A transcriber
+/// writes either, and so does the agent's own read-back; a time in words was held against nothing, and a read-back in
+/// words confirmed nothing. A bare number is a time only after "at" and with nothing counted after it ("at one point").
+fn time_digits(text: &str) -> String {
+    static TIME: OnceLock<Regex> = OnceLock::new();
+    let regex = TIME.get_or_init(|| {
+        let hour = HOURS.join("|");
+        Regex::new(&format!(
+            r"(?ix)\b(?P<at>at\s+)?(?:(?P<part>half\s+past|quarter\s+past|quarter\s+to)\s+)?(?P<hour>{hour}|[01]?[0-9]|2[0-3])
+            (?::(?P<digits>[0-5][0-9])|\s+(?P<words>fifteen|thirty|forty[-\s]five))?
+            (?:\s*(?P<half>[ap])\.?\s?m\b\.?|\s*(?P<clock>o\s?['’]?\s?clock)\b)?"
+        ))
+        .expect("fixed spoken-hour regex")
+    });
+    regex
+        .replace_all(text, |c: &regex::Captures<'_>| {
+            let whole = c.get(0).expect("the match");
+            let hour = c["hour"].to_ascii_lowercase();
+            let hour = match HOURS.iter().position(|name| *name == hour) {
+                Some(at) => at + 1,
+                None => hour.parse().unwrap_or(0),
+            };
+            // (a quarter to one is 12:45; its "am" or "pm" is the one it is said with)
+            let (hour, part) = match c.name("part").map(|part| part.as_str().to_ascii_lowercase()) {
+                Some(part) if part.ends_with("to") => (if hour == 1 { 12 } else { hour.saturating_sub(1) }, Some(":45")),
+                Some(part) => (hour, Some(if part.starts_with('h') { ":30" } else { ":15" })),
+                None => (hour, None),
+            };
+            let suffix = match (c.name("half"), c.name("clock")) {
+                (Some(half), _) => format!(" {}m", half.as_str().to_ascii_lowercase()),
+                (None, Some(_)) => " o'clock".to_string(),
+                (None, None) => {
+                    let rest = text[whole.end()..].trim_start();
+                    let ends = rest.is_empty()
+                        || rest.starts_with(['.', ',', '?', '!'])
+                        || ["on ", "in the ", "please", "tomorrow", "today", "next ", "this "]
+                            .iter()
+                            .any(|after| rest.starts_with(after));
+                    if part.is_none() && (c.name("at").is_none() || !ends) {
+                        return whole.as_str().to_string();
+                    }
+                    String::new()
+                }
+            };
+            let minutes = match (c.name("digits"), c.name("words")) {
+                _ if part.is_some() => part.unwrap_or_default().into(),
+                (Some(digits), _) => format!(":{}", digits.as_str()),
+                (None, Some(words)) => match words.as_str().as_bytes()[..2].to_ascii_lowercase().as_slice() {
+                    b"fi" => ":15".into(),
+                    b"th" => ":30".into(),
+                    _ => ":45".into(),
+                },
+                (None, None) => String::new(),
+            };
+            // ("half past two" names a time without an "at", and is read as one)
+            let at = c.name("at").map_or(if part.is_some() { "at " } else { "" }, |at| at.as_str());
+            format!("{at}{hour}{minutes}{suffix}")
+        })
+        .into_owned()
 }
 
 /// Canonical token form for cross-transcriber comparison. The provider quotes
@@ -179,6 +245,9 @@ fn contains_explicit_appointment_intent(value: &str) -> bool {
         "schedule me",
         "schedule an",
         "schedule a",
+        "can i book",
+        "could i book",
+        "to book",
         "reserve",
         "come in",
         "fit me in",
@@ -187,6 +256,17 @@ fn contains_explicit_appointment_intent(value: &str) -> bool {
     ]
     .iter()
     .any(|needle| value.contains(needle))
+}
+
+/// The caller asks for a slot as people do, with a question: "Can I book for one PM on the sixth?" names it and wants it.
+/// One that names no day or time ("Can I book online?") asks about booking.
+fn asks_for_slot(value: &str, today: NaiveDate) -> bool {
+    let speech = normalized_speech(value);
+    ["can i book", "could i book", "can we book", "could we book", "can you book", "could you book"]
+        .iter()
+        .any(|ask| speech.contains(ask))
+        && !contains_negative(value)
+        && (resolve(value, today).day().is_some() || spoken_time(value).is_some())
 }
 
 fn looks_like_question(value: &str) -> bool {
@@ -236,9 +316,11 @@ pub(crate) fn is_conservative_agreement(value: &str) -> bool {
     if contains_negative(value) {
         return false;
     }
-    let value = normalized_speech(value);
+    let value = time_digits(&normalized_speech(value));
 
     let direct_booking_request = [
+        "can i book",
+        "could i book",
         "book me",
         "book an",
         "book a",
@@ -333,74 +415,34 @@ pub(crate) fn is_conservative_agreement(value: &str) -> bool {
 /// bare "does not match" it stalled ("Let me get that in for you now.") and
 /// booked nothing.
 fn validate_spoken_date(agreement: &str, date: NaiveDate, today: NaiveDate) -> Result<(), String> {
-    let speech = normalized_speech(agreement);
-    if let Some(spoken) = crate::conversation_policy::explicit_date(agreement, today).filter(|spoken| *spoken != date) {
-        return Err(format!(
-            "the caller said {}, not this date: use their date, or ask them which day, then call this tool again",
-            spoken.format("%A %-d %B")
-        ));
-    }
-    let mut named: Vec<(usize, usize, &str, Result<NaiveDate, Weekday>)> = [
-        ("monday", Err(Weekday::Mon)),
-        ("tuesday", Err(Weekday::Tue)),
-        ("wednesday", Err(Weekday::Wed)),
-        ("thursday", Err(Weekday::Thu)),
-        ("friday", Err(Weekday::Fri)),
-        ("saturday", Err(Weekday::Sat)),
-        ("sunday", Err(Weekday::Sun)),
-        ("today", Ok(today)),
-        ("tomorrow", Ok(today + Duration::days(1))),
-    ]
-    .into_iter()
-    .flat_map(|(word, day)| speech.match_indices(word).map(move |(at, _)| (at, at + word.len(), word, day)))
-    .collect();
-    named.sort_by_key(|(at, ..)| *at);
-    let Some(&(chosen_at, _, chosen_word, chosen)) = named.last() else {
-        return Ok(());
-    };
-    if let Some(&(_, before_end, before_word, before)) = named.len().checked_sub(2).map(|i| &named[i]) {
-        let between = &speech[before_end..chosen_at];
-        if before != chosen && between.split(|c: char| !c.is_alphanumeric()).any(|word| word == "or") {
-            return Err(format!(
-                "the caller named two days ({before_word} or {chosen_word}): ask which one, then call this tool again"
-            ));
+    let selection = resolve(agreement, today);
+    match selection {
+        Selection::NoDate => return Ok(()),
+        Selection::Day(day) | Selection::Weekday(day, _) if date == day => return Ok(()),
+        // The existing appointment policy also accepts the following week's
+        // occurrence of "next Thursday", within the original 13-day limit.
+        Selection::Weekday(day, true)
+            if date == day + Duration::days(7) && (date - today).num_days() <= 13 => return Ok(()),
+        Selection::Day(day) | Selection::Weekday(day, _) => Err(format!(
+            "{} is a {}, but the caller selected {}: ask which day they mean, then call this tool again",
+            date, date.format("%A"), day.format("%A %-d %B %Y")
+        )),
+        Selection::Month(..) | Selection::Range(..) | Selection::Either(..) | Selection::Clarify => {
+            let days = normalized_speech(agreement)
+                .split(|c: char| !c.is_ascii_alphabetic())
+                .filter(|word| DAY_WORDS.contains(word)).take(2).collect::<Vec<_>>().join(" or ");
+            Err(format!(
+                "the caller's date is invalid or unclear ({days}): ask which exact day and month, then call this tool again"
+            ))
         }
     }
-    let matches = match chosen {
-        Ok(day) => day == date,
-        Err(weekday) => weekday == date.weekday(),
-    };
-    if !matches {
-        return Err(format!(
-            "{} is a {}, but the caller said {chosen_word}: fix the date, then call this tool again",
-            date,
-            date.format("%A")
-        ));
-    }
-    // A bare weekday is the coming one (today to six days on); "next" allows
-    // the one after too. Any Thursday a month or a year out matched before.
-    if let Err(weekday) = chosen {
-        let next = speech[..chosen_at].split_whitespace().last() == Some("next");
-        let ahead = (date - today).num_days();
-        let reach = if next { 13 } else { 6 };
-        if !(0..=reach).contains(&ahead) {
-            let gap = (7 + weekday.num_days_from_monday() as i64
-                - today.weekday().num_days_from_monday() as i64)
-                % 7;
-            let coming = today + Duration::days(gap);
-            return Err(format!(
-                "{} is {} days away, but the caller said {}{chosen_word}, which is {}: use that date, or ask them which {chosen_word} they mean, then call this tool again",
-                date,
-                ahead,
-                if next { "next " } else { "" },
-                coming.format("%A %-d %B")
-            ));
-        }
-    }
-    Ok(())
 }
 
-fn validate_spoken_time(agreement: &str, time: NaiveTime) -> Result<(), String> {
+/// The last time `text` names: the hour, the minute, and its "am", "pm" or "o'clock".
+///
+/// The MOST RECENT spoken time wins: the consent window spans a few turns and
+/// the caller may have revised ("at 9... actually around 10").
+fn spoken_time(text: &str) -> Option<(u32, u32, Option<String>)> {
     static SPOKEN_TIME: OnceLock<Regex> = OnceLock::new();
     let regex = SPOKEN_TIME.get_or_init(|| {
         Regex::new(
@@ -408,22 +450,20 @@ fn validate_spoken_time(agreement: &str, time: NaiveTime) -> Result<(), String> 
         )
         .expect("fixed spoken-time regex")
     });
-    // The MOST RECENT spoken time wins: the consent window spans a few turns
-    // and the caller may have revised ("at 9... actually around 10").
-    let Some(captures) = regex.captures_iter(agreement).last() else {
+    let text = time_digits(text);
+    let captures = regex.captures_iter(&text).last()?;
+    let either = |a: usize, b: usize| captures.get(a).or_else(|| captures.get(b)).map(|m| m.as_str());
+    Some((
+        either(1, 4)?.parse().ok()?,
+        either(2, 5).and_then(|minute| minute.parse().ok()).unwrap_or(0),
+        either(3, 6).map(|suffix| suffix.to_ascii_lowercase().replace('.', "")),
+    ))
+}
+
+fn validate_spoken_time(agreement: &str, time: NaiveTime) -> Result<(), String> {
+    let Some((spoken_hour, spoken_minute, suffix)) = spoken_time(agreement) else {
         return Ok(());
     };
-    let spoken_hour = captures
-        .get(1).or_else(|| captures.get(4))
-        .and_then(|value| value.as_str().parse::<u32>().ok())
-        .ok_or_else(|| "the caller's selected time was invalid".to_string())?;
-    let spoken_minute = captures
-        .get(2).or_else(|| captures.get(5))
-        .and_then(|value| value.as_str().parse::<u32>().ok())
-        .unwrap_or(0);
-    let suffix = captures
-        .get(3).or_else(|| captures.get(6))
-        .map(|value| value.as_str().to_ascii_lowercase().replace('.', ""));
     let hour_matches = match suffix.as_deref() {
         Some("am") => time.hour() == spoken_hour % 12,
         Some("pm") => time.hour() == spoken_hour % 12 + 12,
@@ -460,7 +500,7 @@ fn readback_confirms(
     let hour = time.hour();
     let hour_12 = if hour % 12 == 0 { 12 } else { hour % 12 };
     assistant_recent.iter().take(3).any(|turn| {
-        let speech = normalized_speech(turn);
+        let speech = time_digits(&normalized_speech(turn));
         let digit_runs: Vec<&str> = speech
             .split(|character: char| !character.is_ascii_digit())
             .filter(|run| !run.is_empty())
@@ -469,7 +509,8 @@ fn readback_confirms(
             && service_tokens
                 .iter()
                 .all(|token| speech.contains(token.as_str()));
-        let day_named = digit_runs.iter().any(|run| *run == date.day().to_string());
+        let day_named = resolve(turn, today).day().is_some()
+            || digit_runs.iter().any(|run| *run == date.day().to_string());
         let hour_named = digit_runs
             .iter()
             .any(|run| *run == hour.to_string() || *run == hour_12.to_string());
@@ -586,6 +627,9 @@ pub(crate) fn validate_transcript(
 
     let parsed_date = NaiveDate::parse_from_str(&date, "%Y-%m-%d")
         .map_err(|_| "date must be a real YYYY-MM-DD date".to_string())?;
+    if parsed_date.to_string() != date {
+        return Err("date must be a real YYYY-MM-DD date".into());
+    }
     if parsed_date < today || parsed_date > today + Duration::days(730) {
         return Err("appointment date must be within the next two years".into());
     }
@@ -641,11 +685,12 @@ pub(crate) fn validate_transcript(
         && (latest_normalized
             .chars()
             .any(|character| character.is_ascii_digit())
-            || DAY_WORDS.iter().any(|day| latest_normalized.contains(day)));
+            || resolve(latest_text, today).day().is_some());
     let booking_request_nearby = recent_newest_first.iter().any(|turn| {
-        contains_explicit_appointment_intent(turn)
-            && !looks_like_question(turn)
-            && !contains_negative(turn)
+        asks_for_slot(turn, today)
+            || (contains_explicit_appointment_intent(turn)
+                && !looks_like_question(turn)
+                && !contains_negative(turn))
     });
     if !(latest_is_agreement || (latest_is_detail && booking_request_nearby)) {
         return Err(
@@ -655,9 +700,7 @@ pub(crate) fn validate_transcript(
     // A newer date-bearing turn supersedes an earlier selection. Keep multiple
     // choices within that turn conservative, so "Thursday or Friday" needs clarification.
     if let Some(selected) = recent_newest_first.iter().find(|turn| {
-        let normalized = normalized_speech(turn);
-        DAY_WORDS.iter().any(|day| normalized.contains(day))
-            || crate::conversation_policy::explicit_date(turn, today).is_some()
+        resolve(turn, today) != Selection::NoDate
     }) {
         validate_spoken_date(selected, parsed_date, today)?;
     }
@@ -719,6 +762,23 @@ mod tests {
         request["date"] = json!("2026-09-15");
         assert!(validate(&request, "call_date", Some((3, latest)), &history, today).is_ok());
         assert!(validate_spoken_date("Thursday or Friday please", day(), day()).is_err());
+    }
+
+    #[test]
+    fn invalid_correction_blocks_the_old_day_and_a_weekday_can_label_an_explicit_date() {
+        let caller = "Please book September 15th 2026 at 2pm.";
+        let mut args = json!({"callerName":"Alex","service":"Gardening","date":"2026-09-15",
+            "time":"14:00","agreementPhrase":caller});
+        let history = [caller.to_string()];
+        assert!(validate_spoken_date("Tuesday the fifteenth of September 2026",
+            NaiveDate::from_ymd_opt(2026, 9, 15).unwrap(), day()).is_ok());
+        for correction in ["Actually September 31 at 2pm.", "September 15 or September 20?",
+            "Make it September 15th 2027 at 2pm."] {
+            let history = [correction.to_string(), caller.to_string()];
+            assert!(validate(&args, "call_date", Some((3, "Yes please.")), &history, day()).is_err());
+        }
+        args["date"] = json!("2026-9-15");
+        assert!(validate(&args, "call_date", Some((1, caller)), &history, day()).is_err());
     }
 
     fn day() -> NaiveDate {
@@ -1358,5 +1418,119 @@ mod tests {
         )
         .unwrap();
         assert_eq!(request.time, "15:00");
+    }
+
+    /// A call of 30 December 2026, a Wednesday: the caller asked for the Wednesday of the week after, and said so in every
+    /// way there is. Each request for it was refused, because "Wednesday" was today. (Each `caller` line with the quote the
+    /// agent gave for it; what the agent had said by then.)
+    fn next_week_wednesday(caller: &[&str], quote: &str, date: &str, time: &str) -> Result<ValidatedAppointmentRequest, String> {
+        let said = [
+            "Wednesday January sixth is free all day, any time from eight in the morning to four in the afternoon. Would you like to book for then?",
+            "I need you to confirm the time first. Would one pm on Wednesday January sixth work for you?",
+            "Okay, Wednesday January sixth. Would one pm that day work for you?",
+        ];
+        let newest_first = |turns: &[&str]| turns.iter().rev().map(|turn| turn.to_string()).collect::<Vec<_>>();
+        validate_with_readback(
+            &json!({"callerName": "Pat", "service": "Lawn mowing", "date": date, "time": time, "agreementPhrase": quote}),
+            "call_wednesday",
+            Some((caller.len() as u32, caller[caller.len() - 1])),
+            &newest_first(caller),
+            &newest_first(&said[..(caller.len() / 2).min(3)]),
+            NaiveDate::from_ymd_opt(2026, 12, 30).unwrap(),
+        )
+    }
+
+    const AS_SAID: [&str; 9] = [
+        "Hi, I'd like to make an appointment please.",
+        "Um, next Wednesday probably.",
+        "Not this Wednesday, I meant next week Wednesday.",
+        "Yes please. Can I book for one PM on, um, next, um, week on the Wednesday, which is on the sixth of January?",
+        "Yes, one PM, that's perfect.",
+        "Wednesday, January the sixth.",
+        "Yes.",
+        "Keep them for January the sixth.",
+        "Yes.",
+    ];
+
+    #[test]
+    fn a_wednesday_next_week_is_booked_on_a_wednesday() {
+        for (turns, quote) in [
+            (2, "next Wednesday probably"),
+            (3, "next week Wednesday"),
+            (4, "Yes please. Can I book for one pm next week on Wednesday the sixth of January"),
+            (5, "Yes, one pm, that's perfect"),
+            (6, "Wednesday, January the sixth"),
+            (7, "yes"),
+            (9, "yes"),
+        ] {
+            let booked = next_week_wednesday(&AS_SAID[..turns], quote, "2027-01-06", "13:00");
+            assert!(booked.is_ok(), "{turns} {quote}: {booked:?}");
+        }
+        // As a small speech model wrote the same call down.
+        let misheard = [
+            "hi i'd like to make an appointment please",
+            "our next wednesday probably",
+            "not",
+            "for next wednesday met next week wednesday",
+            "yes please can i look for one p m on um next um week on the wednesday fs on the sixth january day",
+            "yes one thing that's perfect",
+            "weds th generate the sixth",
+            "yes",
+            "keep them for generate the six",
+            "yes",
+        ];
+        for (turns, quote) in [
+            (6, "yes one pm that's perfect"),
+            (8, "yes"),
+            (10, "yes"),
+        ] {
+            let booked = next_week_wednesday(&misheard[..turns], quote, "2027-01-06", "13:00");
+            assert!(booked.is_ok(), "{turns} {quote}: {booked:?}");
+        }
+    }
+
+    #[test]
+    fn a_day_or_a_time_the_caller_did_not_say_is_still_refused() {
+        for (turns, date, time) in [
+            // today, the day after, and the Wednesday after next
+            (4, "2026-12-30", "13:00"),
+            (5, "2027-01-07", "13:00"),
+            (9, "2027-01-13", "13:00"),
+            // "one PM", in words
+            (4, "2027-01-06", "14:00"),
+            (5, "2027-01-06", "01:00"),
+            (9, "2027-01-06", "13:30"),
+        ] {
+            let booked = next_week_wednesday(&AS_SAID[..turns], AS_SAID[turns - 1], date, time);
+            assert!(booked.is_err(), "{turns} {date} {time}: {booked:?}");
+        }
+        // A quote of words nobody said, where the caller's own name no slot; and a question that names none.
+        let vague = ["I'd like to make an appointment please.", "Yes, that would be lovely."];
+        assert!(next_week_wednesday(&vague, "Wednesday the sixth at one pm", "2027-01-06", "13:00").is_err());
+        let asking = ["Can I book online?", "Wednesday, January the sixth."];
+        assert!(next_week_wednesday(&asking, asking[1], "2027-01-06", "13:00").is_err());
+    }
+
+    #[test]
+    fn a_time_is_read_in_words_as_in_digits() {
+        for (said, time) in [
+            ("Yes, one PM.", Some((1, 0, Some("pm")))),
+            ("one p m on wednesday", Some((1, 0, Some("pm")))),
+            ("Could we say two thirty p.m.?", Some((2, 30, Some("pm")))),
+            ("at eleven o'clock then", Some((11, 0, Some("o'clock")))),
+            ("tomorrow at ten.", Some((10, 0, None))),
+            ("at 9 am, no, at half past ten am", Some((10, 30, Some("am")))),
+            ("Could you do Tuesday the twelfth at half past three instead?", Some((3, 30, None))),
+            ("quarter to one", Some((12, 45, None))),
+            ("quarter past 4 pm", Some((4, 15, Some("pm")))),
+            ("at 14:30", Some((14, 30, None))),
+            ("two and a half hours", None),
+            ("at one point I had two dogs", None),
+            ("I have one more question about two hedges", None),
+            ("My number is 0491 570 156", None),
+        ] {
+            let read = spoken_time(said);
+            assert_eq!(read.as_ref().map(|(h, m, half)| (*h, *m, half.as_deref())), time, "{said}");
+        }
     }
 }

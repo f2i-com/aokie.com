@@ -3,6 +3,240 @@
 #[allow(unused_imports)]
 use super::*;
 
+/// Only one complete tool verdict may authorize work. Keep invalid controls
+/// distinct from ordinary speech so they cannot trigger a prose-based lookup.
+#[cfg(any(test, all(aokie_radio, feature = "voice")))]
+#[derive(Debug, PartialEq)]
+enum ToolVerdict {
+    Lookup(String),
+    Assistance(String),
+    Manager(String),
+    Transfer(String),
+    Appointment(Result<serde_json::Value, String>),
+    InvalidTransfer,
+    Invalid,
+}
+
+#[cfg(any(test, all(aokie_radio, feature = "voice")))]
+fn contains_tool_control(text: &str) -> bool {
+    static CONTROL: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    CONTROL
+        .get_or_init(|| {
+            regex::Regex::new(
+                r"(?i)\[\s*(?:lookup|assistance|manager|transfer|appointment)|<\||</?(?:tool_call|function|parameter)",
+            )
+            .unwrap()
+        })
+        .is_match(text)
+}
+
+#[cfg(any(test, all(aokie_radio, feature = "voice")))]
+fn tool_verdict(text: &str) -> Option<ToolVerdict> {
+    use crate::speech_plan::{
+        parse_assistance_marker, parse_lookup_marker, parse_manager_marker, parse_transfer_marker,
+    };
+    if !contains_tool_control(text) {
+        return None;
+    }
+    let verdict = text.trim();
+    let body = verdict.strip_prefix("[[").and_then(|s| s.strip_suffix("]]"));
+    let tool = match body {
+        Some(body) if !body.contains(['[', ']', '<', '>']) => {
+            if body.starts_with("LOOKUP:") {
+                parse_lookup_marker(verdict).map(ToolVerdict::Lookup)
+            } else if body.starts_with("ASSISTANCE:") {
+                parse_assistance_marker(verdict).map(ToolVerdict::Assistance)
+            } else if body.starts_with("MANAGER:") {
+                parse_manager_marker(verdict).map(ToolVerdict::Manager)
+            } else if body.starts_with("APPOINTMENT:") {
+                crate::conversation_policy::parse_appointment_marker(verdict)
+                    .map(ToolVerdict::Appointment)
+            } else {
+                parse_transfer_marker(verdict).map(ToolVerdict::Transfer)
+            }
+        }
+        _ => None,
+    };
+    Some(tool.unwrap_or_else(|| {
+        if verdict.to_ascii_uppercase().contains("[[TRANSFER") {
+            ToolVerdict::InvalidTransfer
+        } else {
+            ToolVerdict::Invalid
+        }
+    }))
+}
+
+/// This lane has no host-approved urgent or policy transfer plan. A marker's
+/// reason is untrusted metadata, never a substitute for the caller's request.
+/// Realtime transfers retain their separately negotiated host plan.
+#[cfg(any(test, all(aokie_radio, feature = "voice")))]
+fn grounded_tool_verdict(text: &str, caller: &str, today: chrono::NaiveDate) -> Option<ToolVerdict> {
+    Some(match tool_verdict(text)? {
+        ToolVerdict::Transfer(_) if !crate::transfer::caller_asked(&[caller]) => {
+            ToolVerdict::InvalidTransfer
+        }
+        ToolVerdict::Lookup(ref q) if !crate::calendar::matches_lookup(q, caller, today) => {
+            ToolVerdict::Invalid
+        }
+        tool => tool,
+    })
+}
+
+#[cfg(test)]
+mod tool_verdict_tests {
+    use super::{contains_tool_control, grounded_tool_verdict, tool_verdict, ToolVerdict};
+
+    #[test]
+    fn a_trailing_weekday_describes_the_selected_day_after_new_year() {
+        let monday = chrono::NaiveDate::from_ymd_opt(2029, 12, 31).unwrap();
+        let caller = "Are there any slots available on January ninth, a Wednesday?";
+        assert_eq!(
+            grounded_tool_verdict("[[LOOKUP: availability 2030-01-09]]", caller, monday),
+            Some(ToolVerdict::Lookup("availability 2030-01-09".into())),
+        );
+        // Neither January first nor the *nearest* Wednesday is the chosen date.
+        for wrong in ["2030-01-01", "2030-01-02"] {
+            let marker = format!("[[LOOKUP: availability {wrong}]]");
+            assert_eq!(grounded_tool_verdict(&marker, caller, monday), Some(ToolVerdict::Invalid));
+        }
+        let conflict = "Are there any slots available on January ninth, a Tuesday?";
+        for candidate in ["2030-01-01", "2030-01-09"] {
+            let marker = format!("[[LOOKUP: availability {candidate}]]");
+            assert_eq!(grounded_tool_verdict(&marker, conflict, monday), Some(ToolVerdict::Invalid));
+        }
+    }
+
+    #[test]
+    fn lookup_markers_preserve_spoken_dates_and_tomorrow_afternoon() {
+        let monday = chrono::NaiveDate::from_ymd_opt(2026, 12, 21).unwrap();
+        for (caller, marker, expected) in [
+            (
+                "Tuesday the twelfth of January 2027",
+                "[[LOOKUP: availability 2027-01-12]]",
+                "availability 2027-01-12",
+            ),
+            (
+                "tomorrow afternoon",
+                "[[LOOKUP: availability 2026-12-22]]",
+                "availability 2026-12-22",
+            ),
+        ] {
+            assert_eq!(
+                grounded_tool_verdict(marker, caller, monday),
+                Some(ToolVerdict::Lookup(expected.into())),
+            );
+            for invalid in [
+                "[[LOOKUP: availability 2026-21-21]]",
+                "[[LOOKUP: availability 2027-01-13]]",
+                "[[LOOKUP: availability 2027-02-12]]",
+                "[[LOOKUP: availability 2026-12-21]]",
+            ] {
+                assert_eq!(
+                    grounded_tool_verdict(invalid, caller, monday),
+                    Some(ToolVerdict::Invalid),
+                    "{caller}: {invalid}",
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_single_lookup_still_has_to_match_the_callers_day() {
+        let today = chrono::NaiveDate::from_ymd_opt(2026, 12, 31).unwrap();
+        let caller = "Could you check availability tomorrow?";
+        for wrong in ["2026-21-21", "2026-12-31", "2027-01-02", "2027-02-01"] {
+            let marker = format!("[[LOOKUP: availability {wrong}]]");
+            assert_eq!(grounded_tool_verdict(&marker, caller, today), Some(ToolVerdict::Invalid));
+        }
+        assert_eq!(
+            grounded_tool_verdict("[[LOOKUP: availability 2027-01-01]]", caller, today),
+            Some(ToolVerdict::Lookup("availability 2027-01-01".into()))
+        );
+    }
+
+    #[test]
+    fn action_is_grounded_in_caller_speech_instead_of_the_models_reason() {
+        let today = chrono::NaiveDate::from_ymd_opt(2026, 12, 31).unwrap();
+        let grounded_tool_verdict = |marker: &str, caller: &str| super::grounded_tool_verdict(marker, caller, today);
+        for (marker, caller) in [
+            ("[[TRANSFER: caller requests offer]]", "Could I get a discount?"),
+            ("[[TRANSFER: caller asked for owner]]", "I don't want to talk to anyone."),
+            ("[[TRANSFER: policy_rule]]", "How much is a consultation?"),
+            ("[[TRANSFER: urgent]]", "I need an urgent quote."),
+        ] {
+            assert_eq!(grounded_tool_verdict(marker, caller), Some(ToolVerdict::InvalidTransfer));
+        }
+        assert!(matches!(
+            grounded_tool_verdict("[[TRANSFER: caller requested owner]]", "Can I speak to the owner?"),
+            Some(ToolVerdict::Transfer(_))
+        ));
+        let caller = "What appointments are available in January 2027?";
+        assert_eq!(
+            grounded_tool_verdict("[[LOOKUP: availability 2026-10-15]]", caller),
+            Some(ToolVerdict::Invalid)
+        );
+        assert!(matches!(
+            grounded_tool_verdict("[[LOOKUP: availability 2027-01-15]]", caller),
+            Some(ToolVerdict::Lookup(_))
+        ));
+    }
+
+    #[test]
+    fn only_a_single_complete_tool_is_dispatched() {
+        assert_eq!(tool_verdict("Let me check."), None);
+        assert_eq!(tool_verdict("[[slow]]One moment[[/slow]]"), None);
+        assert_eq!(
+            tool_verdict("  [[LOOKUP: availability 2028-02-29]]\n"),
+            Some(ToolVerdict::Lookup("availability 2028-02-29".into()))
+        );
+        assert_eq!(
+            tool_verdict("[[ASSISTANCE: Late checkout allowed?]]"),
+            Some(ToolVerdict::Assistance("Late checkout allowed?".into()))
+        );
+        assert_eq!(
+            tool_verdict("[[MANAGER: change opening hours]]"),
+            Some(ToolVerdict::Manager("change opening hours".into()))
+        );
+        assert_eq!(
+            tool_verdict("[[TRANSFER: caller requested owner]]"),
+            Some(ToolVerdict::Transfer("caller requested owner".into()))
+        );
+        assert!(matches!(
+            tool_verdict(r#"[[APPOINTMENT: {"callerName":"Alex"}]]"#),
+            Some(ToolVerdict::Appointment(Ok(_)))
+        ));
+    }
+
+    #[test]
+    fn malformed_controls_never_become_a_second_tool_or_a_prose_fallback() {
+        for invalid in [
+            "Let me check. [[LOOKUP: availability 2026-02-30]]",
+            "[[LOOKUP: availability 2026-02-30]]",
+            "[[LOOKUP: hours]] [[LOOKUP: staff roster]]",
+            "[[ASSISTANCE: need help]] [[END_CALL]]",
+            "[[LOOKUP: hours]] [[MANAGER: cancel all]]",
+            "[[MANAGER: cancel",
+            "[[ASSISTANCE:]]",
+            "[[assistance: yes]]",
+            "[lookup: hours]",
+            "[[LOOKUP: <|im_end|>]]",
+            "<tool_call>check</tool_call>",
+            "[[ASSISTANCE: name\nsecret]]",
+            r#"[[APPOINTMENT: {"callerName":"[[LOOKUP: hours]]"}]]"#,
+        ] {
+            assert!(contains_tool_control(invalid), "{invalid}");
+            assert_eq!(tool_verdict(invalid), Some(ToolVerdict::Invalid), "{invalid}");
+        }
+        for invalid in [
+            "[[TRANSFER: person]] [[LOOKUP: tomorrow]]",
+            "[[TRANSFER: <tool_call>]]",
+            "Sure. [[TRANSFER: owner]]",
+        ] {
+            assert_eq!(tool_verdict(invalid), Some(ToolVerdict::InvalidTransfer));
+        }
+    }
+}
+
 #[cfg(all(aokie_radio, feature = "voice"))]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn run_reply_rounds(
@@ -47,6 +281,7 @@ pub(super) fn run_reply_rounds(
     // verdict runs the read-only host flow, injects
     // the result, and regenerates ONCE — bounded to
     // one lookup per caller turn.
+    let today = ctx.today();
     let mut lookup_rounds: u8 = 0;
     // These two bound the loop below, so they live OUTSIDE it, next to
     // lookup_rounds. Declared inside, every `continue 'reply_rounds` re-ran the
@@ -100,16 +335,17 @@ pub(super) fn run_reply_rounds(
         };
         // The nudge tail is CONSUMED here (or below on
         // adoption — the speculation already baked it in).
-        let mut system_prompt = compose_agent_system_prompt(
+        let mut system_prompt = compose_agent_system_prompt_at(
             &persona_now,
             agent_hangup,
             ctx.last_cut_context.take().as_deref(),
             is_mgr_call,
+            today,
         );
         let remote = remote_media.snapshot();
         let advice_allowed = remote.consent.assistance_enabled;
         system_prompt.push_str(&crate::conversation_policy::context(
-            chrono::Local::now().date_naive(), &ctx.history,
+            today, &ctx.history,
             advice_allowed, remote.consent.takeover_enabled,
         ));
         let mut messages = vec![
@@ -227,7 +463,8 @@ pub(super) fn run_reply_rounds(
         // model cannot choose recipients or grants.
         let mut assistance_requested: Option<String> = None;
         let mut appointment_requested = None;
-        let mut holding_appointment_marker = false;
+        let mut holding_tool_marker = false;
+        let mut invalid_tool_requested = false;
         // A strict [[TRANSFER:]] verdict offers the caller
         // to the owner. Aokie remains the audio owner until
         // the ordinary takeover path proves HumanActive.
@@ -471,14 +708,14 @@ pub(super) fn run_reply_rounds(
                     // REQUEST (validated by agent_hangup_verdict below).
                     let (mut spoken_text, had_marker) =
                         strip_end_call_marker(&sentence);
-                    holding_appointment_marker |= spoken_text.contains("[[APPOINTMENT");
-                    if holding_appointment_marker {
-                        // JSON can span sentence chunks (e.g. punctuation in
-                        // a service name). No part of the tool payload is speech.
+                    holding_tool_marker |= contains_tool_control(&spoken_text);
+                    if holding_tool_marker {
+                        // A question or JSON argument can span several sentence
+                        // chunks. Hold the entire tail until the final verdict.
                         continue;
                     }
                     if let Some(replacement) = crate::conversation_policy::guard_sentence(
-                        &spoken_text, &ctx.history, chrono::Local::now().date_naive(), advice_allowed,
+                        &spoken_text, &ctx.history, today, advice_allowed,
                     ) {
                         spoken_text = replacement;
                     }
@@ -536,55 +773,6 @@ pub(super) fn run_reply_rounds(
                         ) {
                             let _ = sink.send_line(&line);
                         }
-                    }
-                    if spoken_text.contains("[[APPOINTMENT") {
-                        continue;
-                    }
-                    if spoken_text.contains("[[LOOKUP") {
-                        // A lookup marker leaking through
-                        // the stream (often UNCLOSED — the
-                        // sentence chunker cut it before
-                        // the ]]) must never be spoken;
-                        // the whole-reply detection owns
-                        // the verdict (live: the caller
-                        // heard "LOOKUP: Are ye looking…").
-                        eprintln!(
-                        "[aokie-plugin] holding a lookup-marker sentence back from speech"
-                    );
-                        continue;
-                    }
-                    if spoken_text.contains("[[ASSISTANCE") {
-                        // Typed help is a control verdict,
-                        // including malformed/unclosed
-                        // small-model variants. Never let
-                        // it leak into caller TTS.
-                        eprintln!(
-                        "[aokie-plugin] holding an assistance-marker sentence back from speech"
-                    );
-                        continue;
-                    }
-                    if spoken_text
-                        .to_ascii_uppercase()
-                        .contains("[[TRANSFER")
-                    {
-                        // A transfer verdict is control-plane
-                        // data, including malformed variants.
-                        // Availability is announced only by the
-                        // deterministic handler below.
-                        eprintln!(
-                        "[aokie-plugin] holding a transfer-marker sentence back from speech"
-                    );
-                        continue;
-                    }
-                    if spoken_text.contains("[[MANAGER") {
-                        // A manager marker (even cut or
-                        // unclosed) is a verdict, never
-                        // speech - the whole-reply
-                        // detection owns it.
-                        eprintln!(
-                        "[aokie-plugin] holding a manager-marker sentence back from speech"
-                    );
-                        continue;
                     }
                     if spoken_text.contains("[[ABUSE") {
                         // Phase 1: the abuse flag is a
@@ -785,7 +973,6 @@ pub(super) fn run_reply_rounds(
         let mut dead_air_cause: Option<String> = None;
         match outcome {
             Ok(full) => {
-                appointment_requested = crate::conversation_policy::parse_appointment_marker(&full);
                 // Truthful transcript (audit AK-008 + sweep): a
                 // reply cut short records what actually PLAYED,
                 // annotated with WHY — the full generation
@@ -816,27 +1003,21 @@ pub(super) fn run_reply_rounds(
                 if is_exact_abuse_marker(&full) {
                     abuse_flagged = true;
                 }
-                // Phase 3: manager change request. A
-                // garbled/unclosed marker falls back to
-                // the caller's own words - their turn WAS
-                // the request.
-                if let Some(req) =
-                    crate::speech_plan::parse_manager_marker(&full)
-                {
-                    manager_requested = Some(req);
-                } else if full.contains("[[MANAGER") {
-                    manager_requested = Some(text.to_string());
-                }
-                if let Some(q) =
-                    crate::speech_plan::parse_lookup_marker(&full)
-                {
-                    lookup_requested = Some(q);
-                } else if full.contains("[[LOOKUP") {
-                    // Garbled/unclosed marker (live call
-                    // 73325204): the intent is clear even
-                    // if the syntax isn't — look up the
-                    // caller's own words.
-                    lookup_requested = Some(text.to_string());
+                if let Some(tool) = grounded_tool_verdict(&full, text, today) {
+                    // A split chunk may already have armed a conflicting
+                    // marker. The complete generation is authoritative.
+                    hangup_requested = false;
+                    wait_requested = false;
+                    abuse_flagged = false;
+                    match tool {
+                        ToolVerdict::Lookup(q) => lookup_requested = Some(q),
+                        ToolVerdict::Assistance(q) => assistance_requested = Some(q),
+                        ToolVerdict::Manager(req) => manager_requested = Some(req),
+                        ToolVerdict::Transfer(reason) => transfer_requested = Some(reason),
+                        ToolVerdict::Appointment(args) => appointment_requested = Some(args),
+                        ToolVerdict::InvalidTransfer => malformed_transfer_requested = true,
+                        ToolVerdict::Invalid => invalid_tool_requested = true,
+                    }
                 } else if looks_like_lookup_announcement(&full) {
                     // The model TOLD the caller it would
                     // check but forgot the marker (call
@@ -900,25 +1081,12 @@ pub(super) fn run_reply_rounds(
                 );
                     lookup_requested = Some(text.to_string());
                 }
-                if let Some(question) =
-                    crate::speech_plan::parse_assistance_marker(&full)
-                {
-                    assistance_requested = Some(question);
-                } else if full.contains("[[ASSISTANCE") {
-                    // An unclosed marker still expresses a
-                    // clear tool verdict; use the caller's
-                    // bounded turn rather than model prose.
-                    assistance_requested = Some(text.to_string());
-                }
-                if let Some(reason) =
-                    crate::speech_plan::parse_transfer_marker(&full)
-                {
-                    transfer_requested = Some(reason);
-                } else if full.to_ascii_uppercase().contains("[[TRANSFER") {
-                    // Transfer control is intentionally
-                    // strict. Never infer authority from a
-                    // garbled, wrapped or overlong marker.
-                    malformed_transfer_requested = true;
+                if lookup_requested.as_deref().is_some_and(|q| {
+                    !crate::speech_plan::valid_lookup_question(q)
+                        || !crate::calendar::matches_lookup(q, text, today)
+                }) {
+                    lookup_requested = None;
+                    invalid_tool_requested = true;
                 }
                 // The transcript records what audibly PLAYED
                 // (span-planned, marker-free) — never the raw
@@ -969,6 +1137,7 @@ pub(super) fn run_reply_rounds(
                     && (appointment_requested.is_none() || appointment_rounds > 0)
                     && transfer_requested.is_none()
                     && !malformed_transfer_requested
+                    && !invalid_tool_requested
                     && lookup_rounds == 0
                     && reply_left_dead_air(
                         reply_dur > Duration::ZERO,
@@ -1157,7 +1326,7 @@ pub(super) fn run_reply_rounds(
                 let result = arguments.and_then(|args| {
                     crate::realtime_appointment::validate_with_readback(
                         &args, corr, Some((status.last_caller_turn.load(Ordering::Relaxed), text)),
-                        &callers, &assistants, chrono::Local::now().date_naive(),
+                        &callers, &assistants, today,
                     )
                 }).and_then(|request| {
                     if !ctx.queued_appointments.contains(&request.request_id) {
@@ -1786,9 +1955,6 @@ pub(super) fn run_reply_rounds(
                         assistance_requested.take().unwrap_or_default(),
                     )
                 };
-            // A tool verdict is exclusive. If a small
-            // model emitted multiple markers, typed help
-            // wins and no unrelated lookup runs.
             let current_call = tracker.call_id().map(str::to_string);
             let remote = remote_media.snapshot();
             let switchboard_revision =
@@ -1969,7 +2135,7 @@ pub(super) fn run_reply_rounds(
         // flow takes 1-4 s); every failure injects an
         // explicit UNAVAILABLE so the model answers from
         // its notes instead of guessing.
-        let mut speak_handoff = false;
+        let mut speak_handoff = invalid_tool_requested && !barged;
         if lookup_rounds > 0
             && reply_dur == Duration::ZERO
             && !line_dead
@@ -2191,7 +2357,11 @@ pub(super) fn run_reply_rounds(
             let planned = speak_planned(
                 bt,
                 &synth,
-                LOOKUP_HANDOFF_LINE,
+                if invalid_tool_requested && crate::calendar::resolve(text, today) != crate::calendar::Selection::NoDate {
+                    "Could you confirm the exact day and month, please?"
+                } else {
+                    LOOKUP_HANDOFF_LINE
+                },
                 sr_now,
                 aec_ref,
                 brms,

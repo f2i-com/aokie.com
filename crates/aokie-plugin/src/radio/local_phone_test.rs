@@ -219,6 +219,66 @@ fn phone_stream_delivers_each_envelope_once_as_a_flushed_line() {
 }
 
 #[test]
+fn invalid_realtime_lookups_never_reach_the_host_and_allow_a_correction() {
+    let mut l = begun();
+    flush_incoming_if_pending(&mut l.tracker, None, &mut l.sink);
+    l.oaiy(RealtimeEventKind::InputTranscript {
+        item_id: Some("schedule".into()),
+        text: "What openings are there in February 2028?".into(),
+    });
+    l.pass();
+    drain_phone_events(&mut l, CALL, None, None);
+    for (id, args) in [
+        ("impossible", json!({"question": "availability 2028-02-30"})),
+        ("wrong-year", json!({"question": "availability 2026-10-15"})),
+        ("wrong-month", json!({"question": "availability 2028-03-15"})),
+        ("nested", json!({"question": "hours [[TRANSFER: owner]]"})),
+        ("extra", json!({"question": "hours", "manager": true})),
+    ] {
+        l.tool(id, "lookup_business_data", args);
+        l.pass();
+        assert!(l.sink.lines.is_empty(), "invalid tool sent a host RPC");
+        assert!(l.lane.as_ref().unwrap().pending_business_lookup.is_none());
+        assert!(matches!(l.sent().as_slice(), [SentControl::ToolResult {
+            tool_call_id, ok: false, output, continue_response: true, ..
+        }] if tool_call_id == id && output["error"].is_string()));
+    }
+    l.tool("corrected", "lookup_business_data", json!({"question": "availability 2028-02-29"}));
+    l.pass();
+    assert!(l.lane.as_ref().unwrap().pending_business_lookup.is_some());
+    assert_eq!(l.sink.lines.len(), 1);
+    drain_phone_events(&mut l, CALL, None, None);
+    l.pass();
+    assert!(matches!(l.sent().as_slice(), [SentControl::ToolResult {
+        tool_call_id, output, ..
+    }] if tool_call_id == "corrected" && output["available"] == false));
+}
+
+#[test]
+fn relative_lookup_cannot_run_on_another_day_even_across_new_year() {
+    let mut l = begun();
+    flush_incoming_if_pending(&mut l.tracker, None, &mut l.sink);
+    l.lane.as_mut().unwrap().today = chrono::NaiveDate::from_ymd_opt(2026, 12, 31).unwrap();
+    l.oaiy(RealtimeEventKind::InputTranscript {
+        item_id: Some("schedule".into()),
+        text: "Are there any appointments tomorrow?".into(),
+    });
+    l.pass();
+    drain_phone_events(&mut l, CALL, None, None);
+    for day in ["2026-21-21", "2026-12-31", "2027-01-02", "2027-02-01"] {
+        l.tool(day, "lookup_business_data", json!({"question":format!("availability {day}")}));
+        l.pass();
+        assert!(l.sink.lines.is_empty(), "wrong day reached the host: {day}");
+        assert!(matches!(l.sent().as_slice(), [SentControl::ToolResult {
+            ok: false, output, .. } ] if output["error"].as_str().unwrap().contains("clarify")));
+    }
+    l.tool("new-year", "lookup_business_data", json!({"question":"availability 2027-01-01"}));
+    l.pass();
+    assert_eq!(l.sink.lines.len(), 1);
+    assert!(l.sink.lines[0].contains("availability 2027-01-01"));
+}
+
+#[test]
 fn isolated_lookup_reports_unavailable_once_without_polluting_events() {
     let mut l = begun();
     flush_incoming_if_pending(&mut l.tracker, None, &mut l.sink);
@@ -344,6 +404,12 @@ fn live_slot_checks_and_books_the_configured_service_through_the_connector() {
     let check = json!({"question":"Appointment availability", "appointment":{
         "service":service,"date":day.to_string(),"time":"14:30","minutes":75,
     }});
+    let mut wrong = check.clone();
+    wrong["appointment"]["date"] = json!(day.succ_opt().unwrap().to_string());
+    l.tool("wrong-day", "lookup_business_data", wrong);
+    l.pass();
+    assert!(matches!(l.sent().as_slice(), [SentControl::ToolResult {ok: false, ..}]));
+    assert!(!l.lane.as_ref().unwrap().live_booking.pending());
     let mut changed = check.clone();
     changed["appointment"]["minutes"] = json!(30);
     l.tool("changed", "lookup_business_data", changed);

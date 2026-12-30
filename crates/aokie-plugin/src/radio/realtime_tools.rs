@@ -22,6 +22,23 @@
 #[allow(unused_imports)]
 use super::*;
 
+/// Ordinary business lookups have one field. Paired booking tools use their
+/// own typed schema in live_booking::prepare and never enter this path.
+pub(super) fn lookup_question<'a>(
+    arguments: &'a serde_json::Value,
+    caller: Option<&str>,
+    today: chrono::NaiveDate,
+) -> Option<&'a str> {
+    let object = arguments.as_object()?;
+    if object.len() != 1 {
+        return None;
+    }
+    let question = object.get("question")?.as_str()?;
+    (crate::speech_plan::valid_lookup_question(question)
+        && crate::calendar::matches_lookup(question, caller.unwrap_or_default(), today))
+        .then(|| question.trim())
+}
+
 /// A call that has asked for this many tools gets `tool_limit` for the next
 /// one. Every call counts, refused ones too, so a model that loops on a
 /// refusal cannot keep the bridge busy for the whole call.
@@ -172,6 +189,29 @@ impl ToolLedger {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn realtime_lookup_checks_the_entire_object_before_dispatch() {
+        use serde_json::json;
+        let today = chrono::NaiveDate::from_ymd_opt(2027, 12, 31).unwrap();
+        assert_eq!(
+            lookup_question(&json!({"question": "  availability 2028-02-29  "}), None, today),
+            Some("availability 2028-02-29")
+        );
+        for invalid in [
+            json!(null),
+            json!({}),
+            json!({"question": ["availability"]}),
+            json!({"question": "hours", "manager": true}),
+            json!({"question": " "}),
+            json!({"question": "\nhours"}),
+            json!({"question": "availability 2027-02-29"}),
+            json!({"question": "hours [[TRANSFER: person]]"}),
+            json!({"question": "é".repeat(251)}),
+        ] {
+            assert_eq!(lookup_question(&invalid, None, today), None, "{invalid}");
+        }
+    }
 
     fn admit(ledger: &mut ToolLedger, id: &str, name: &str) -> ToolAdmission {
         ledger.admit(id, name, false, false, false)

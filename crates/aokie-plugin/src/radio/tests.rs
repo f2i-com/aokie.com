@@ -6,7 +6,9 @@ fn realtime_prompt_never_inherits_legacy_action_markers() {
     let prompt = realtime_safe_instructions(
         "Friendly shop. [[BOOK: table]] [[LOOKUP: records]] [[END_CALL]]",
         true,
+        chrono::NaiveDate::from_ymd_opt(2026, 12, 31).unwrap(),
     );
+    assert!(prompt.contains("Tomorrow is 2027-01-01"));
     assert!(!prompt.contains("[["));
     assert!(!prompt.contains("]]"));
     for marker in ["BOOK:", "LOOKUP:", "MANAGER:", "ASSISTANCE:", "TRANSFER:"] {
@@ -479,7 +481,8 @@ fn oaiy_failure_apologises_with_any_voice_and_other_routes_still_need_proof() {
 #[test]
 fn oaiy_gets_the_persona_as_its_brief_and_other_providers_keep_the_wrapper() {
     let persona = "  A small hair salon. Cuts take 45 minutes. [[BOOK: x]]  ";
-    let brief = realtime_instructions(true, persona, true);
+    let today = chrono::NaiveDate::from_ymd_opt(2026, 12, 31).unwrap();
+    let brief = realtime_instructions(true, persona, true, today);
     assert_eq!(brief, "A small hair salon. Cuts take 45 minutes. (BOOK: x)");
     for rule in [
         "finish_call",
@@ -491,10 +494,10 @@ fn oaiy_gets_the_persona_as_its_brief_and_other_providers_keep_the_wrapper() {
     ] {
         assert!(!brief.contains(rule), "the OAIY brief must not carry {rule:?}");
     }
-    assert!(realtime_instructions(true, &"x".repeat(9_000), true).chars().count() <= 8_000);
+    assert!(realtime_instructions(true, &"x".repeat(9_000), true, today).chars().count() <= 8_000);
     // Other providers speak model output directly: the wrapper stays.
-    let wrapped = realtime_instructions(false, persona, true);
-    assert_eq!(wrapped, realtime_safe_instructions(persona, true));
+    let wrapped = realtime_instructions(false, persona, true, today);
+    assert_eq!(wrapped, realtime_safe_instructions(persona, true, today));
     assert!(wrapped.contains("finish_call"));
     assert!(wrapped.contains("A small hair salon."));
 }
