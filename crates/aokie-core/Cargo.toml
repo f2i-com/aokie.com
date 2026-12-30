@@ -23,8 +23,6 @@ keyring = { version = "3", default-features = false, features = [
     # libdbus (libdbus-1-dev to build; every desktop has libdbus-1-3). The kernel's keyring ("linux-native") lost it
     # at every restart: a provider's API key, and the key values sealed at rest are sealed under, with it.
     "sync-secret-service",
-    # (the Secret Service's session encrypted in Rust, not with OpenSSL)
-    "crypto-rust",
 ] }
 
 # keychain_seal.rs: the cipher for values sealed at rest on macOS and Linux, where the key lives in the login
@@ -32,6 +30,12 @@ keyring = { version = "3", default-features = false, features = [
 # system (dev-dependencies).
 [target.'cfg(any(target_os = "macos", target_os = "linux"))'.dependencies]
 ring = "0.17"
+
+# The Secret Service's session encrypted in Rust, not with OpenSSL. Asked of the crate keyring uses, not through keyring's
+# own "crypto-rust": that one also names the async client, which nothing here builds, and Cargo then keeps it in the lock
+# file with the old zbus it needs (RUSTSEC-2026-0724, -0740, -0741).
+[target.'cfg(target_os = "linux")'.dependencies]
+dbus-secret-service = { version = "4", default-features = false, features = ["crypto-rust"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61.2", features = [
