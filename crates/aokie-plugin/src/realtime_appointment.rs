@@ -421,8 +421,9 @@ fn validate_spoken_date(agreement: &str, date: NaiveDate, today: NaiveDate) -> R
         Selection::Day(day) | Selection::Weekday(day, _) if date == day => return Ok(()),
         // The existing appointment policy also accepts the following week's
         // occurrence of "next Thursday", within the original 13-day limit.
-        Selection::Weekday(day, true)
-            if date == day + Duration::days(7) && (date - today).num_days() <= 13 => return Ok(()),
+        // "Thursday" said on a Thursday is seldom today, which is called that.
+        Selection::Weekday(day, next)
+            if (next || day == today) && date == day + Duration::days(7) && (date - today).num_days() <= 13 => return Ok(()),
         Selection::Day(day) | Selection::Weekday(day, _) => Err(format!(
             "{} is a {}, but the caller selected {}: ask which day they mean, then call this tool again",
             date, date.format("%A"), day.format("%A %-d %B %Y")
@@ -753,6 +754,32 @@ mod tests {
     }
 
     #[test]
+    fn a_day_of_the_month_or_a_weekday_beyond_this_week_is_the_day_they_said() {
+        let today = NaiveDate::from_ymd_opt(2026, 12, 31).unwrap(); // a Thursday
+        let date = |s: &str| s.parse::<NaiveDate>().unwrap();
+        for (said, booked) in [
+            ("Wednesday the thirteenth, please", "2027-01-13"),
+            ("Wednesday week at ten", "2027-01-13"),
+            ("No, the thirteenth.", "2027-01-13"),
+            ("Thursday at nine", "2027-01-07"),
+            ("Thursday at nine", "2026-12-31"),
+            ("next Friday at nine", "2027-01-08"),
+        ] {
+            assert_eq!(validate_spoken_date(said, date(booked), today), Ok(()), "{said}");
+        }
+        for (said, booked) in [
+            ("Wednesday the thirteenth, please", "2027-01-06"),
+            ("Wednesday week at ten", "2027-01-06"),
+            ("Wednesday morning, about seven", "2027-01-07"),
+            ("Wednesday the seventh", "2027-01-07"),
+            ("Wednesday at ten", "2027-01-13"),
+            ("today at nine", "2027-01-07"),
+        ] {
+            assert!(validate_spoken_date(said, date(booked), today).is_err(), "{said}");
+        }
+    }
+
+    #[test]
     fn explicit_date_must_match_and_two_choices_need_clarification() {
         let mut request = json!({"callerName":"Alex","service":"Gardening","date":"2026-09-12","time":"14:00","agreementPhrase":"Please book September 15 at 2pm."});
         let latest = "Please book September 15 at 2pm.";
@@ -799,9 +826,11 @@ mod tests {
         assert!(validate_spoken_date("next Thursday at 10", week_on, monday).is_ok());
         assert!(validate_spoken_date("next Thursday at 10", thursday, monday).is_ok());
         assert!(validate_spoken_date("next Thursday", week_on + Duration::days(7), monday).is_err());
-        // Today's weekday is today.
+        // Today's weekday is today, or a week on, which people mean by it more often. Which one is read back to them.
         assert!(validate_spoken_date("Monday at 4pm", monday, monday).is_ok());
-        assert!(validate_spoken_date("Monday at 4pm", monday + Duration::days(7), monday).is_err());
+        assert!(validate_spoken_date("Monday at 4pm", monday + Duration::days(7), monday).is_ok());
+        assert!(validate_spoken_date("Monday at 4pm", monday + Duration::days(14), monday).is_err());
+        assert!(validate_spoken_date("today at 4pm", monday + Duration::days(7), monday).is_err());
     }
 
     fn sam_request() -> Value {

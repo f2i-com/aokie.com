@@ -58,11 +58,12 @@ fn calendar_words() -> &'static Regex {
             .collect::<Vec<_>>()
             .join("|")
             .replace(' ', r"[-\s]+");
+        let ordinals = ORDINALS.iter().rev().copied().collect::<Vec<_>>().join("|").replace(' ', r"[-\s]+");
         let number = format!(r"[0-9]{{1,2}}(?:st|nd|rd|th)?|{words}");
         let year = format!(r"[0-9]{{4}}|(?:twenty|two\s+thousand(?:\s+and)?)\s+(?:{words})");
         Regex::new(&format!(
             r"(?ix)\b(?:
-            (?:(?P<label>{WEEKDAY}),?\s+(?:the\s+)?)?
+            (?:(?P<label>{WEEKDAY}),?\s+)?(?:the\s+)?
             (?:
                 (?P<iso>[0-9]{{4}}[-/][0-9/-]+)
               | (?P<ambiguous>[0-9]{{1,2}}/[0-9]{{1,2}}(?:/[0-9]{{2,4}})?)
@@ -74,6 +75,10 @@ fn calendar_words() -> &'static Regex {
           | (?P<month>{MONTH})\.?\s+(?P<month_year>{year})
           | (?P<week_from>(?:a|one)\s+week\s+from\s+)?(?P<relative>day\s+after\s+tomorrow|tomorrow|today)
           | in\s+(?P<ahead>[0-9]+|{words})\s+days?
+          | (?:a|one)\s+week\s+(?:from|after)\s+(?:this\s+)?(?P<week_after>{WEEKDAY})
+          | (?P<weekday_week>{WEEKDAY})\s+week
+          | (?:(?:next|this)\s+)?(?P<nth_label>{WEEKDAY}),?\s+(?:(?:the\s+)?(?P<nth_digits>[0-9]{{1,2}})(?:st|nd|rd|th)|the\s+(?P<nth_word>{ordinals}))
+          | the\s+(?:(?P<bare_digits>[0-9]{{1,2}})(?:st|nd|rd|th)|(?P<bare_word>{ordinals}))
           | (?P<week_prefix>next\s+week\s+(?:on\s+)?)?(?P<next>next\s+)?(?P<weekday>{WEEKDAY})(?P<week_suffix>\s+(?:of\s+)?next\s+week)?
           | (?P<next_week>next\s+week)
         )\b"
@@ -133,6 +138,27 @@ fn resolve_one(c: &Captures<'_>, today: NaiveDate) -> Option<Selection> {
             monday,
             monday.checked_add_days(Days::new(6))?,
         ));
+    }
+    // "Wednesday week", "a week from Wednesday": the one after the coming one.
+    if let Some(word) = c.name("week_after").or(c.name("weekday_week")) {
+        let gap = match word.as_str().parse::<Weekday>().ok()?.days_since(today.weekday()) {
+            0 => 7,
+            gap => gap,
+        };
+        return Some(Selection::Day(today.checked_add_days(Days::new((gap + 7).into()))?));
+    }
+    // "Wednesday the thirteenth", "the 13th", with no month: the coming one. Read as "Wednesday" alone, a right
+    // booking for the thirteenth was refused as not the caller's day, and refused again once they had repeated it.
+    if let Some(nth) = c.name("nth_digits").or(c.name("nth_word")).or(c.name("bare_digits")).or(c.name("bare_word")) {
+        let nth = number(nth.as_str())?;
+        let day = (0..62)
+            .filter_map(|n| today.checked_add_days(Days::new(n)))
+            .find(|d| d.day() == nth)?;
+        let labelled = match c.name("nth_label") {
+            Some(label) => label.as_str().parse::<Weekday>().ok()? == day.weekday(),
+            None => true,
+        };
+        return labelled.then_some(Selection::Day(day));
     }
     if let Some(word) = c.name("weekday") {
         let weekday = word.as_str().parse::<Weekday>().ok()?;
@@ -194,6 +220,21 @@ fn resolve_one(c: &Captures<'_>, today: NaiveDate) -> Option<Selection> {
     Some(Selection::Day(day))
 }
 
+/// Whether "the fifth" is a day of the month where it stands: "the fifth house" is not, and "the first", "the second"
+/// and "the third" are as often the one of two times offered.
+fn is_day_of_month(c: &Captures<'_>, after: &str) -> bool {
+    let word = c.name("bare_word").map(|w| w.as_str());
+    if word.is_none() && c.name("bare_digits").is_none() {
+        return true;
+    }
+    let next = after.trim_start().split(|c: char| !c.is_ascii_alphabetic()).next().unwrap_or("");
+    !matches!(word, Some("first" | "second" | "third"))
+        && matches!(
+            next,
+            "" | "at" | "around" | "about" | "please" | "then" | "instead" | "would" | "is" | "works" | "suits" | "sounds" | "if" | "or" | "and" | "to" | "in" | "a"
+        )
+}
+
 #[cfg(any(test, feature = "voice"))]
 pub(crate) fn mentions_date(text: &str) -> bool {
     static LOOSE: OnceLock<Regex> = OnceLock::new();
@@ -216,6 +257,9 @@ fn resolve_text(text: &str, today: NaiveDate, allow_correction: bool) -> Selecti
     let mut selected = NoDate;
     for c in calendar_words().captures_iter(&text) {
         let span = c.get(0).unwrap();
+        if !is_day_of_month(&c, &text[span.end()..]) {
+            continue;
+        }
         let between = text[end..span.start()].trim();
         let mut words = between
             .split(|c: char| !c.is_ascii_alphabetic())
@@ -346,6 +390,21 @@ mod tests {
             ("February 29", "2028-02-29"),
             ("the 29th of Feb 2028", "2028-02-29"),
             ("tomorrow, actually make that January 4", "2027-01-04"),
+            ("Wednesday week", "2027-01-13"),
+            ("Can you do Wednesday week, at ten?", "2027-01-13"),
+            ("a week from Wednesday", "2027-01-13"),
+            ("Thursday week", "2027-01-14"),
+            ("Wednesday the thirteenth", "2027-01-13"),
+            ("Yes, Wednesday the 13th please", "2027-01-13"),
+            ("Wednesday 13th at ten", "2027-01-13"),
+            ("next Friday the eighth", "2027-01-08"),
+            ("No, the thirteenth.", "2027-01-13"),
+            ("Wednesday, no, the thirteenth at ten", "2027-01-13"),
+            ("the twenty-first would suit", "2027-01-21"),
+            ("Wednesday first thing", "2027-01-06"),
+            ("the first one on Wednesday", "2027-01-06"),
+            ("the second, on Wednesday", "2027-01-06"),
+            ("Wednesday, at the fifth house on the left", "2027-01-06"),
         ] {
             assert_eq!(
                 resolve(speech, today).day(),
@@ -374,6 +433,9 @@ mod tests {
             "Monday January 21 2027",
             "tomorrow, Tuesday",
             "tomorrow, actually 2027-02-30",
+            "Wednesday the seventh",
+            "Wednesday the 7th at seven",
+            "the 32nd",
         ] {
             assert_eq!(resolve(speech, today), Selection::Clarify, "{speech}");
             assert!(!matches_lookup("availability 2027-01-01", speech, today));
