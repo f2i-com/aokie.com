@@ -7,7 +7,7 @@
 //! appointment intent. The resulting record is still only a staff-confirmed
 //! `requested` appointment, never a confirmed booking.
 
-use crate::calendar::{resolve, Selection};
+use crate::calendar::{put_right, resolve, Selection};
 use chrono::{Datelike, Duration, NaiveDate, NaiveTime, Timelike};
 use regex::Regex;
 use serde_json::Value;
@@ -417,13 +417,8 @@ pub(crate) fn is_conservative_agreement(value: &str) -> bool {
 fn validate_spoken_date(agreement: &str, date: NaiveDate, today: NaiveDate) -> Result<(), String> {
     let selection = resolve(agreement, today);
     match selection {
-        Selection::NoDate => return Ok(()),
-        Selection::Day(day) | Selection::Weekday(day, _) if date == day => return Ok(()),
-        // The existing appointment policy also accepts the following week's
-        // occurrence of "next Thursday", within the original 13-day limit.
-        // "Thursday" said on a Thursday is seldom today, which is called that.
-        Selection::Weekday(day, next)
-            if (next || day == today) && date == day + Duration::days(7) && (date - today).num_days() <= 13 => return Ok(()),
+        Selection::NoDate => Ok(()),
+        said if said.may_be(date, today) => Ok(()),
         Selection::Day(day) | Selection::Weekday(day, _) => Err(format!(
             "{} is a {}, but the caller selected {}: ask which day they mean, then call this tool again",
             date, date.format("%A"), day.format("%A %-d %B %Y")
@@ -700,10 +695,13 @@ pub(crate) fn validate_transcript(
     }
     // A newer date-bearing turn supersedes an earlier selection. Keep multiple
     // choices within that turn conservative, so "Thursday or Friday" needs clarification.
+    // ("Wednesday at ten?", then "no, the thirteenth": the thirteenth is theirs too.)
     if let Some(selected) = recent_newest_first.iter().find(|turn| {
         resolve(turn, today) != Selection::NoDate
     }) {
-        validate_spoken_date(selected, parsed_date, today)?;
+        if put_right(recent_newest_first.iter().copied(), today) != Some(parsed_date) {
+            validate_spoken_date(selected, parsed_date, today)?;
+        }
     }
     validate_spoken_time(&joined_chronological, parsed_time)?;
     if !accepted_live_offer && !caller_history
@@ -760,7 +758,6 @@ mod tests {
         for (said, booked) in [
             ("Wednesday the thirteenth, please", "2027-01-13"),
             ("Wednesday week at ten", "2027-01-13"),
-            ("No, the thirteenth.", "2027-01-13"),
             ("Thursday at nine", "2027-01-07"),
             ("Thursday at nine", "2026-12-31"),
             ("next Friday at nine", "2027-01-08"),
@@ -1467,6 +1464,61 @@ mod tests {
             &newest_first(&said[..(caller.len() / 2).min(3)]),
             NaiveDate::from_ymd_opt(2026, 12, 30).unwrap(),
         )
+    }
+
+    /// Sentences a second reader tried on the first go at "Wednesday the thirteenth", which took any "the thirteenth" for
+    /// the day chosen and refused bookings that had gone through before.
+    #[test]
+    fn a_day_of_the_month_alone_never_overrules_and_only_puts_right() {
+        let request = |caller: &[&str], today: &str, date: &str| {
+            let newest_first = caller.iter().rev().map(|turn| turn.to_string()).collect::<Vec<_>>();
+            validate(
+                &json!({"callerName": "Pat", "service": "Lawn mowing", "date": date, "time": "10:00", "agreementPhrase": newest_first[0]}),
+                "call_alone", Some((caller.len() as u32, caller[caller.len() - 1])), &newest_first, today.parse().unwrap(),
+            )
+        };
+        for (caller, date) in [
+            (&["Can I book the fourth at ten?", "No, the second at ten please."][..], "2027-01-02"),
+            (&["Can I book the fourth at ten? No, sorry, the third at ten please."], "2027-01-03"),
+            (&["Can I book Wednesday at ten? I'm away from the 15th.", "Yes please."], "2027-01-06"),
+            (&["Can I book something in March?", "The thirteenth at ten please."], "2027-03-13"),
+            (&["Can I book the 10th of March at ten?", "No, the thirteenth at ten please."], "2027-03-13"),
+            (&["Can I book something in March 2027?", "The thirteenth at ten please."], "2027-03-13"),
+            (&["Can I book next Friday, the 8th of January 2027 at ten please."], "2027-01-08"),
+            (&["Can I book Wednesday at ten? No, sorry, the thirteenth."], "2027-01-13"),
+            (&["Can I book the 6th or 7th at ten please."], "2027-01-07"),
+            (&["Can I book Monday, the first session you have at ten please."], "2027-01-04"),
+            (&["I'd like to book an appointment for Wednesday at ten.", "Yes, Wednesday the sixth at ten, not the thirteenth."], "2027-01-06"),
+            (&["I'd like to book an appointment for Wednesday the thirteenth at ten."], "2027-01-13"),
+            (&["I'd like to book an appointment for Wednesday at ten.", "No, the thirteenth please."], "2027-01-13"),
+            (&["I'd like to book an appointment for Wednesday at ten.", "No, the thirteenth please.", "Sorry, the fourteenth please."], "2027-01-14"),
+            (&["I'd like to book an appointment for the 13th at ten.", "Actually, Wednesday at ten please."], "2027-01-06"),
+        ] {
+            let booked = request(caller, "2026-12-31", date);
+            assert!(booked.is_ok(), "{caller:?} {date}: {booked:?}");
+        }
+        for (caller, today, date) in [
+            (&["Can I book Monday, the first session you have at ten please."][..], "2026-12-31", "2027-02-01"),
+            (&["I'd like to book an appointment for Wednesday at ten.", "Yes, Wednesday the sixth at ten, not the thirteenth."], "2026-12-31", "2027-01-13"),
+            (&["I'd like to book an appointment for Wednesday the thirteenth at ten."], "2026-12-31", "2027-01-06"),
+            (&["I'd like to book an appointment for Wednesday at ten.", "I'm away after the thirteenth, yes please."], "2026-12-31", "2027-01-13"),
+            (&["I'd like to book an appointment for Wednesday at ten.", "No, the thirteenth please.", "Sorry, the fourteenth please."], "2026-12-31", "2027-01-13"),
+            (&["I'd like to book an appointment for the 13th at ten.", "Actually, Wednesday at ten please."], "2026-12-31", "2027-01-13"),
+            (&["Can I book Wednesday at ten please, but I can't do the thirteenth."], "2026-12-31", "2027-01-13"),
+            (&["Can I book Wednesday at ten please, I'm away on the 15th."], "2026-12-31", "2027-01-15"),
+            (&["Can I book Wednesday at ten?", "Yes please, the thirteenth is no good."], "2026-12-31", "2027-01-13"),
+            (&["Can I book Wednesday at ten?", "No, the thirteenth.", "Sorry, I can't do the thirteenth, yes to ten."], "2026-12-31", "2027-01-13"),
+            (&["Can I book the 10th of March at ten?", "Yes, the tenth at ten please."], "2026-12-31", "2027-01-10"),
+            (&["Can I book Thursday or Friday at ten?", "The second please."], "2026-12-31", "2027-01-02"),
+            (&["Can I book Wednesday at ten? Wednesday's no good for me, why not Friday at ten?", "Yes please."], "2026-12-31", "2027-01-06"),
+            (&["Can I book next Friday the 2nd of April at ten please."], "2027-03-22", "2027-03-26"),
+            // "Tuesday the 13th" misheard: not booked a month late, on the thirteenth that is a Thursday.
+            (&["I'd like to book an appointment for Thursday the 13th at ten."], "2027-04-05", "2027-05-13"),
+        ] {
+            let booked = request(caller, today, date);
+            let why = booked.expect_err(&format!("{caller:?} {date}"));
+            assert!(why.contains("but the caller selected") || why.contains("invalid or unclear"), "{caller:?} {date}: {why}");
+        }
     }
 
     const AS_SAID: [&str; 9] = [

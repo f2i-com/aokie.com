@@ -1,6 +1,6 @@
 //! Call-state grounding shared by speculative and final local voice replies.
-use crate::calendar::{resolve, Selection};
-use chrono::{Duration, NaiveDate};
+use crate::calendar::{put_right, resolve, Selection};
+use chrono::{Datelike, Duration, NaiveDate};
 use serde_json::Value;
 
 pub const TEAM_UNAVAILABLE: &str = "I can't contact the team from this call. No message or callback has been arranged.";
@@ -47,11 +47,16 @@ pub fn context(today: NaiveDate, history: &[Value], advice: bool, transfer: bool
     out
 }
 
-pub(crate) fn latest_selection(history: &[Value], today: NaiveDate) -> Selection {
+/// What the caller said, the newest first.
+fn caller_turns(history: &[Value]) -> impl Iterator<Item = &str> {
     history.iter().rev()
         .filter(|m| m["role"] == "user")
         .filter_map(|m| m["content"].as_str())
         .filter(|text| !text.starts_with("[SYSTEM"))
+}
+
+pub(crate) fn latest_selection(history: &[Value], today: NaiveDate) -> Selection {
+    caller_turns(history)
         .map(|text| resolve(text, today))
         .find(|d| *d != Selection::NoDate)
         .unwrap_or(Selection::NoDate)
@@ -74,12 +79,18 @@ pub fn guard_sentence(sentence: &str, history: &[Value], today: NaiveDate, advic
         let spoken = resolve(sentence, today);
         let selected = latest_selection(history, today);
         let neither = matches!((selected, spoken.day()), (Selection::Either(a, b), Some(day)) if day != a && day != b);
+        // (theirs is clear, though the line's is not: it is said as they gave it)
+        if let (Selection::Clarify, Some(day)) = (spoken, selected.day()) {
+            return Some(format!("Your requested date is {}.", day.format("%A, %-d %B")));
+        }
         if spoken == Selection::Clarify || selected == Selection::Clarify || neither {
             return Some("Could you confirm the exact day and month, please?".into());
         }
-        if let (Some(selected), Some(spoken)) = (selected.day(), spoken.day()) {
-            if selected != spoken {
-                return Some(format!("Your requested date is {}.", selected.format("%A, %-d %B")));
+        if let (Some(day), Some(read)) = (selected.day(), spoken.day()) {
+            // (a plain "Wednesday" read back is right for any Wednesday they chose)
+            let same_weekday = matches!(spoken, Selection::Weekday(..)) && day.weekday() == read.weekday();
+            if !same_weekday && !selected.may_be(read, today) && put_right(caller_turns(history), today) != Some(read) {
+                return Some(format!("Your requested date is {}.", day.format("%A, %-d %B")));
             }
         }
     }
@@ -109,6 +120,40 @@ mod tests {
         assert!(!context(today, &h, false, false).contains("Latest explicit date in caller speech:"));
         assert!(guard_sentence("September 15th is unavailable; try September 18th.", &h, today, false).is_none());
     }
+    #[test]
+    fn a_readback_of_a_day_they_may_mean_is_left_alone() {
+        let today = NaiveDate::from_ymd_opt(2026, 12, 31).unwrap(); // a Thursday
+        let guard = |caller: &[&str], line: &str| {
+            let history: Vec<Value> = caller.iter().map(|text| json!({"role": "user", "content": text})).collect();
+            guard_sentence(line, &history, today, false)
+        };
+        for (caller, line) in [
+            (&["next Wednesday at ten"][..], "Got it, Wednesday the 13th at ten."),
+            (&["Thursday at nine"], "Got it, Thursday the 7th at nine."),
+            (&["Do you have anything after the thirteenth?"], "Just to confirm, Thursday the 14th at ten?"),
+            (&["Wednesday the thirteenth at ten"], "Got it, Wednesday at ten."),
+            (&["Wednesday at ten", "No, the thirteenth."], "Got it, Wednesday the 13th at ten."),
+        ] {
+            assert_eq!(guard(caller, line), None, "{caller:?} {line}");
+        }
+        for (caller, line) in [
+            (&["Wednesday at ten"][..], "Got it, Thursday the 7th at ten."),
+            (&["Wednesday at ten"], "Got it, Wednesday the 13th at ten."),
+            (&["Wednesday at ten"], "Got it, Wednesday the 7th at ten."),
+            (&["Wednesday at ten. I'm away on the 15th."], "Got it, Friday the 15th at ten."),
+            (&["No, the thirteenth.", "Actually, Wednesday"], "Got it, Wednesday the 13th at ten."),
+        ] {
+            assert_eq!(guard(caller, line).as_deref(), Some("Your requested date is Wednesday, 6 January."), "{caller:?} {line}");
+        }
+    }
+
+    #[test]
+    fn a_date_months_ahead_is_said_as_the_caller_gave_it() {
+        let today = NaiveDate::from_ymd_opt(2026, 12, 31).unwrap();
+        let history = [json!({"role": "user", "content": "the 10th of March at ten"})];
+        assert_eq!(guard_sentence("Got it, Wednesday the 10th at ten.", &history, today, false).as_deref(), Some("Your requested date is Wednesday, 10 March."));
+    }
+
     /// Review 2026-10: a month and day said in late December meant this
     /// year's, already past. It is the next one.
     #[test]

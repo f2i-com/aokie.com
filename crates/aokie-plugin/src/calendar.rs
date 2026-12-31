@@ -24,6 +24,19 @@ impl Selection {
             _ => None,
         }
     }
+
+    /// Whether these words may mean `date`. "Next Thursday" may be the one after the coming one, and "Thursday" said on a
+    /// Thursday is seldom today, which is called that.
+    pub(crate) fn may_be(self, date: NaiveDate, today: NaiveDate) -> bool {
+        match self {
+            Self::Day(day) => day == date,
+            Self::Weekday(day, next) => {
+                let week_on = day.checked_add_days(Days::new(7)) == Some(date) && (date - today).num_days() <= 13;
+                day == date || ((next || day == today) && week_on)
+            }
+            _ => false,
+        }
+    }
 }
 
 const MONTH: &str = r"jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?";
@@ -63,7 +76,7 @@ fn calendar_words() -> &'static Regex {
         let year = format!(r"[0-9]{{4}}|(?:twenty|two\s+thousand(?:\s+and)?)\s+(?:{words})");
         Regex::new(&format!(
             r"(?ix)\b(?:
-            (?:(?P<label>{WEEKDAY}),?\s+)?(?:the\s+)?
+            (?:(?:(?:next|this)\s+)?(?P<label>{WEEKDAY}),?\s+)?(?:the\s+)?
             (?:
                 (?P<iso>[0-9]{{4}}[-/][0-9/-]+)
               | (?P<ambiguous>[0-9]{{1,2}}/[0-9]{{1,2}}(?:/[0-9]{{2,4}})?)
@@ -77,8 +90,7 @@ fn calendar_words() -> &'static Regex {
           | in\s+(?P<ahead>[0-9]+|{words})\s+days?
           | (?:a|one)\s+week\s+(?:from|after)\s+(?:this\s+)?(?P<week_after>{WEEKDAY})
           | (?P<weekday_week>{WEEKDAY})\s+week
-          | (?:(?:next|this)\s+)?(?P<nth_label>{WEEKDAY}),?\s+(?:(?:the\s+)?(?P<nth_digits>[0-9]{{1,2}})(?:st|nd|rd|th)|the\s+(?P<nth_word>{ordinals}))
-          | the\s+(?:(?P<bare_digits>[0-9]{{1,2}})(?:st|nd|rd|th)|(?P<bare_word>{ordinals}))
+          | (?:(?P<nth_next>next)\s+|this\s+)?(?P<nth_label>{WEEKDAY}),?\s+(?:(?:the\s+)?(?P<nth_digits>[0-9]{{1,2}})(?:st|nd|rd|th)|the\s+(?P<nth_word>{ordinals}))
           | (?P<week_prefix>next\s+week\s+(?:on\s+)?)?(?P<next>next\s+)?(?P<weekday>{WEEKDAY})(?P<week_suffix>\s+(?:of\s+)?next\s+week)?
           | (?P<next_week>next\s+week)
         )\b"
@@ -129,6 +141,20 @@ fn month(raw: &str) -> Option<u32> {
     )
 }
 
+/// The coming day with that number, today among them.
+fn coming_nth(nth: u32, today: NaiveDate) -> Option<NaiveDate> {
+    (0..62).filter_map(|n| today.checked_add_days(Days::new(n))).find(|d| d.day() == nth)
+}
+
+/// The coming day of that name, today among them unless it is the "next" one.
+fn coming(weekday: &str, next: bool, today: NaiveDate) -> Option<Selection> {
+    let mut gap = weekday.parse::<Weekday>().ok()?.days_since(today.weekday());
+    if next && gap == 0 {
+        gap = 7;
+    }
+    Some(Selection::Weekday(today.checked_add_days(Days::new(gap.into()))?, next))
+}
+
 fn resolve_one(c: &Captures<'_>, today: NaiveDate) -> Option<Selection> {
     let next_monday =
         || today.checked_add_days(Days::new(7 - today.weekday().num_days_from_monday() as u64));
@@ -147,18 +173,13 @@ fn resolve_one(c: &Captures<'_>, today: NaiveDate) -> Option<Selection> {
         };
         return Some(Selection::Day(today.checked_add_days(Days::new((gap + 7).into()))?));
     }
-    // "Wednesday the thirteenth", "the 13th", with no month: the coming one. Read as "Wednesday" alone, a right
-    // booking for the thirteenth was refused as not the caller's day, and refused again once they had repeated it.
-    if let Some(nth) = c.name("nth_digits").or(c.name("nth_word")).or(c.name("bare_digits")).or(c.name("bare_word")) {
+    // "Wednesday the thirteenth", with no month: the coming one. Read as "Wednesday" alone, a right booking for the
+    // thirteenth was refused as not the caller's day, and refused again once they had repeated it. Where the coming
+    // one is another weekday they are asked: a "Tuesday" misheard as "Thursday" would fit a date a month later.
+    if let Some(nth) = c.name("nth_digits").or(c.name("nth_word")) {
         let nth = number(nth.as_str())?;
-        let day = (0..62)
-            .filter_map(|n| today.checked_add_days(Days::new(n)))
-            .find(|d| d.day() == nth)?;
-        let labelled = match c.name("nth_label") {
-            Some(label) => label.as_str().parse::<Weekday>().ok()? == day.weekday(),
-            None => true,
-        };
-        return labelled.then_some(Selection::Day(day));
+        let label = c.name("nth_label")?.as_str().parse::<Weekday>().ok()?;
+        return coming_nth(nth, today).filter(|d| d.weekday() == label).map(Selection::Day);
     }
     if let Some(word) = c.name("weekday") {
         let weekday = word.as_str().parse::<Weekday>().ok()?;
@@ -167,15 +188,7 @@ fn resolve_one(c: &Captures<'_>, today: NaiveDate) -> Option<Selection> {
                 Days::new(weekday.num_days_from_monday().into()),
             )?));
         }
-        let next = c.name("next").is_some();
-        let mut gap = weekday.days_since(today.weekday());
-        if next && gap == 0 {
-            gap = 7;
-        }
-        return Some(Selection::Weekday(
-            today.checked_add_days(Days::new(gap.into()))?,
-            next,
-        ));
+        return coming(word.as_str(), c.name("next").is_some(), today);
     }
     if let Some(word) = c.name("month") {
         return Some(Selection::Month(
@@ -220,19 +233,62 @@ fn resolve_one(c: &Captures<'_>, today: NaiveDate) -> Option<Selection> {
     Some(Selection::Day(day))
 }
 
-/// Whether "the fifth" is a day of the month where it stands: "the fifth house" is not, and "the first", "the second"
-/// and "the third" are as often the one of two times offered.
+/// Whether the ordinal after a weekday is its day of the month: not in "Wednesday, the first one you have".
 fn is_day_of_month(c: &Captures<'_>, after: &str) -> bool {
-    let word = c.name("bare_word").map(|w| w.as_str());
-    if word.is_none() && c.name("bare_digits").is_none() {
-        return true;
-    }
+    let Some(nth) = c.name("nth_word").or(c.name("nth_digits")) else { return true };
     let next = after.trim_start().split(|c: char| !c.is_ascii_alphabetic()).next().unwrap_or("");
-    !matches!(word, Some("first" | "second" | "third"))
-        && matches!(
+    if matches!(nth.as_str(), "first" | "second" | "third" | "1" | "2" | "3") {
+        return matches!(
             next,
-            "" | "at" | "around" | "about" | "please" | "then" | "instead" | "would" | "is" | "works" | "suits" | "sounds" | "if" | "or" | "and" | "to" | "in" | "a"
-        )
+            "" | "at" | "around" | "about" | "after" | "before" | "from" | "for" | "please" | "then" | "instead" | "would" | "will" | "is" | "works"
+                | "suits" | "sounds" | "if" | "or" | "and" | "to" | "in" | "morning" | "afternoon"
+        );
+    }
+    !matches!(next, "one" | "thing" | "slot" | "spot" | "option" | "time" | "house" | "floor" | "street" | "avenue" | "birthday" | "anniversary" | "party")
+}
+
+/// The last day of the month `text` names alone, with no weekday or month ("no, the thirteenth"): `None` where it names
+/// none, `Some(None)` where it is not a choice, as in "I can't do the thirteenth". With a day in the same breath
+/// (`beside`) it is one only as a correction: "Wednesday, no, the thirteenth", not "Wednesday, I'm away on the fifteenth".
+fn alone(text: &str, beside: bool) -> Option<Option<u32>> {
+    static ALONE: OnceLock<Regex> = OnceLock::new();
+    static RULED_OUT: OnceLock<Regex> = OnceLock::new();
+    static CORRECTS: OnceLock<Regex> = OnceLock::new();
+    let named = ALONE.get_or_init(|| {
+        let words = ORDINALS.iter().rev().copied().collect::<Vec<_>>().join("|").replace(' ', r"[-\s]+");
+        Regex::new(&format!(r"\bthe\s+(?:([0-9]{{1,2}})(?:st|nd|rd|th)|({words}))\b")).expect("a day of the month")
+    });
+    let ruled_out = RULED_OUT.get_or_init(|| {
+        Regex::new(r"\b(?:not|cannot|instead\s+of|rather\s+than|except|other\s+than|away|busy|no\s+good|after|before|until|till|by|since|from|or)\b|n['’]t\b").expect("fixed words")
+    });
+    let corrects = CORRECTS.get_or_init(|| Regex::new(r"\b(?:no|sorry|actually|make\s+(?:it|that)|i\s+mean|i\s+meant)\b").expect("fixed words"));
+    let text = text.to_ascii_lowercase();
+    // (a day said with its weekday or month is read by `resolve`: only what follows the last of those counts)
+    let rest = &text[calendar_words().find_iter(&text).last().map_or(0, |m| m.end())..];
+    let c = named.captures_iter(rest).last()?;
+    let chosen = !ruled_out.is_match(rest) && (!beside || corrects.is_match(&rest[..c.get(0)?.start()]));
+    Some(chosen.then(|| number(c.get(1).or(c.get(2))?.as_str())).flatten())
+}
+
+/// The day a caller put right by its number alone, with or after the last day they chose: "Wednesday at ten", then "no, the
+/// thirteenth". It never chooses a day: "the second" of two offers and "the fifth house" are said as often. It only
+/// speaks for a date the earlier day would have refused.
+pub(crate) fn put_right<'a>(newest_first: impl IntoIterator<Item = &'a str>, today: NaiveDate) -> Option<NaiveDate> {
+    let mut nth = None;
+    for text in newest_first {
+        let chosen = resolve(text, today);
+        nth = nth.or_else(|| alone(text, chosen != Selection::NoDate));
+        let of = |year, month, nth| NaiveDate::from_ymd_opt(year, month, nth).filter(|d| *d >= today);
+        return match chosen {
+            Selection::NoDate => continue,
+            // (in the month they were speaking of)
+            Selection::Day(day) => nth.flatten().and_then(|n| of(day.year(), day.month(), n).or_else(|| coming_nth(n, today))),
+            Selection::Month(year, month) => nth.flatten().and_then(|n| of(year, month, n)),
+            Selection::Weekday(..) => nth.flatten().and_then(|n| coming_nth(n, today)),
+            _ => None,
+        };
+    }
+    None
 }
 
 #[cfg(any(test, feature = "voice"))]
@@ -255,16 +311,18 @@ fn resolve_text(text: &str, today: NaiveDate, allow_correction: bool) -> Selecti
     let text = text.to_ascii_lowercase();
     let mut end = 0;
     let mut selected = NoDate;
+    let mut turned_down = false;
     for c in calendar_words().captures_iter(&text) {
         let span = c.get(0).unwrap();
-        if !is_day_of_month(&c, &text[span.end()..]) {
-            continue;
-        }
         let between = text[end..span.start()].trim();
         let mut words = between
             .split(|c: char| !c.is_ascii_alphabetic())
             .filter(|s| !s.is_empty());
-        let current = resolve_one(&c, today).unwrap_or(Clarify);
+        let current = match c.name("nth_label") {
+            Some(label) if !is_day_of_month(&c, &text[span.end()..]) => coming(label.as_str(), c.name("nth_next").is_some(), today),
+            _ => resolve_one(&c, today),
+        }
+        .unwrap_or(Clarify);
         // A trailing weekday can label a date beyond this week. Compare
         // weekdays without replacing the selected day with the nearest one.
         if let (Day(date), Weekday(label, false)) = (selected, current) {
@@ -281,8 +339,28 @@ fn resolve_text(text: &str, today: NaiveDate, allow_correction: bool) -> Selecti
                 continue;
             }
         }
+        // ("Friday, not Wednesday or Thursday": neither of those)
+        if std::mem::take(&mut turned_down) && matches!(between.trim_matches(',').trim(), "" | "or" | "nor" | "and") {
+            turned_down = true;
+            end = span.end();
+            continue;
+        }
         selected = if words.clone().next_back() == Some("not") {
-            Clarify
+            // ("Wednesday the sixth, not Thursday" keeps the sixth. "Wednesday's no good, why not Friday?" does not.)
+            let clause = between.rsplit([',', '.', ';']).next().unwrap_or("").trim();
+            let before = &between[..between.rfind("not").unwrap_or(0)];
+            let plain = matches!(clause, "not" | "and not" | "but not")
+                && !before.contains(['?', '\'', '’'])
+                && !["n't", "n’t", "cannot"].iter().any(|no| text[..span.start()].contains(no))
+                && !before.split(|c: char| !c.is_ascii_alphabetic()).any(|w| matches!(w, "no" | "not" | "if" | "or" | "cannot" | "maybe" | "probably"));
+            match (selected.day(), current.day()) {
+                (Some(kept), Some(refused)) if plain && kept != refused => {
+                    turned_down = true;
+                    end = span.end();
+                    continue;
+                }
+                _ => Clarify,
+            }
         } else if selected == NoDate || selected == current {
             current
         } else if matches!(between, "to" | "through" | "until" | "-" | "–") {
@@ -341,7 +419,7 @@ pub(crate) fn matches_lookup(question: &str, caller: &str, today: NaiveDate) -> 
     match resolve(caller, today) {
         NoDate => crate::speech_plan::lookup_matches_caller_year(question, caller),
         Clarify => false,
-        Day(date) | Weekday(date, _) => asked.day() == Some(date),
+        said @ (Day(_) | Weekday(..)) => asked.day().is_some_and(|day| said.may_be(day, today)),
         Range(a, b) => asked == Range(a, b),
         Either(a, b) => match asked {
             Range(x, y) | Either(x, y) => (x.min(y), x.max(y)) == (a.min(b), a.max(b)),
@@ -398,12 +476,31 @@ mod tests {
             ("Yes, Wednesday the 13th please", "2027-01-13"),
             ("Wednesday 13th at ten", "2027-01-13"),
             ("next Friday the eighth", "2027-01-08"),
-            ("No, the thirteenth.", "2027-01-13"),
-            ("Wednesday, no, the thirteenth at ten", "2027-01-13"),
-            ("the twenty-first would suit", "2027-01-21"),
             ("Wednesday first thing", "2027-01-06"),
             ("the first one on Wednesday", "2027-01-06"),
+            ("Monday, the first session you have at ten please", "2027-01-04"),
+            ("Yes, Wednesday, the first visit you have", "2027-01-06"),
+            ("Yes, Wednesday the sixth at ten, not the thirteenth", "2027-01-06"),
+            ("Wednesday the sixth, not Thursday", "2027-01-06"),
+            ("Wednesday the sixth at ten, not Thursday", "2027-01-06"),
+            ("No, Wednesday, not Thursday", "2027-01-06"),
+            ("Friday, not Wednesday or Thursday", "2027-01-01"),
+            ("Friday, not Wednesday, actually make it Saturday", "2027-01-02"),
+            ("next Friday, the 8th of January 2027 at ten please", "2027-01-08"),
+            ("Yes, this Wednesday the 6th of January 2027 at ten", "2027-01-06"),
+            ("next Friday, January eighth", "2027-01-08"),
+            ("next Friday the 2nd of April", "2027-04-02"),
+            ("Saturday 21st birthday party at ten please", "2027-01-02"),
             ("the second, on Wednesday", "2027-01-06"),
+            ("Wednesday, the first available", "2027-01-06"),
+            ("Wednesday the first thing in the morning", "2027-01-06"),
+            ("next Wednesday, the second slot", "2027-01-06"),
+            ("Wednesday the thirteenth in the morning", "2027-01-13"),
+            ("Wednesday the thirteenth's good", "2027-01-13"),
+            ("Friday the first", "2027-01-01"),
+            ("Wednesday next week, the sixth", "2027-01-06"),
+            ("the 6th. No, the 13th of January", "2027-01-13"),
+            ("Wednesday at the weekend place", "2027-01-06"),
             ("Wednesday, at the fifth house on the left", "2027-01-06"),
         ] {
             assert_eq!(
@@ -412,10 +509,13 @@ mod tests {
                 "{speech}"
             );
         }
-        assert_eq!(
-            resolve("May I have the menu for 0400202600?", today),
-            Selection::NoDate
-        );
+        for speech in ["May I have the menu for 0400202600?", "I'll take the second.", "The 2nd, please", "the first one is fine", "It's the fifth house on the left", "the 12th floor", "the 32nd",
+            "The fourth. No, sorry, the third at ten please.", "Between the 2nd and the 8th", "Do you have anything after the thirteenth?", "Have you got anything in March, the 13th?", "Is the 6th or 7th free?"] {
+            assert_eq!(resolve(speech, today), Selection::NoDate, "{speech}");
+        }
+        for (question, needs) in [("What is the second option?", false), ("Who has the Fifth unit?", false), ("Is anyone in on the 13th?", true), ("What about Wednesday, the first appointment?", true), ("Are you open Wednesday?", true)] {
+            assert_eq!(mentions_date(question), needs, "{question}");
+        }
     }
 
     #[test]
@@ -434,8 +534,14 @@ mod tests {
             "tomorrow, Tuesday",
             "tomorrow, actually 2027-02-30",
             "Wednesday the seventh",
+            "Monday the first",
+            "not Wednesday",
+            "Wednesday's no good for me, why not Friday at ten?",
+            "Can you do Wednesday? If not, Friday at ten please",
+            "Wednesday? Maybe not. Friday at ten please",
+            "Wednesday, probably not. Friday at ten",
+            "I can't do Wednesday, not Thursday either",
             "Wednesday the 7th at seven",
-            "the 32nd",
         ] {
             assert_eq!(resolve(speech, today), Selection::Clarify, "{speech}");
             assert!(!matches_lookup("availability 2027-01-01", speech, today));
@@ -464,6 +570,26 @@ mod tests {
             assert!(!matches_lookup(wrong, caller, today), "{wrong}");
         }
         assert!(!matches_lookup("opening hours in 2026", "Are you open at Easter 2027?", today));
+    }
+
+    #[test]
+    fn a_lookup_may_be_for_any_day_their_words_may_mean() {
+        let today = NaiveDate::from_ymd_opt(2026, 12, 31).unwrap(); // a Thursday
+        for (caller, asked, right) in [
+            ("Is Wednesday the thirteenth free?", "availability 2027-01-13", true),
+            ("Is Wednesday the thirteenth free?", "availability 2027-01-06", false),
+            ("Is Wednesday free?", "availability 2027-01-13", false),
+            ("Is next Wednesday free?", "availability 2027-01-13", true),
+            ("Is Thursday free?", "availability 2027-01-07", true),
+            ("Is today free?", "availability 2027-01-07", false),
+            ("Is Wednesday week free?", "availability 2027-01-13", true),
+            ("Do you have anything after the thirteenth?", "availability 2027-01-14", true),
+            ("Anything free between the 6th and 10th?", "availability 2027-01-06 to 2027-01-10", true),
+            ("Is the 6th or 7th free?", "availability 2027-01-07", true),
+            ("What about March, the 13th?", "availability 2027-03-13", true),
+        ] {
+            assert_eq!(matches_lookup(asked, caller, today), right, "{caller}: {asked}");
+        }
     }
 
     #[test]
