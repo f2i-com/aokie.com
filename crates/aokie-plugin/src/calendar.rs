@@ -1,7 +1,7 @@
 //! Resolve caller dates against one local calendar day. "No date" and
 //! "unclear date" are deliberately distinct: a bad correction must supersede
 //! an earlier date rather than silently authorising it.
-use chrono::{Datelike, Days, NaiveDate, Weekday};
+use chrono::{Datelike, Days, Months, NaiveDate, Weekday};
 use regex::{Captures, Regex};
 use std::sync::OnceLock;
 
@@ -73,10 +73,16 @@ fn calendar_words() -> &'static Regex {
             .replace(' ', r"[-\s]+");
         let ordinals = ORDINALS.iter().rev().copied().collect::<Vec<_>>().join("|").replace(' ', r"[-\s]+");
         let number = format!(r"[0-9]{{1,2}}(?:st|nd|rd|th)?|{words}");
+        let weeks = r"(?:(?P<WEEKS>a|one|two|three|four)\s+weeks?|a\s+(?P<FORTNIGHT>fortnight))";
+        let weeks_from = weeks.replace("WEEKS", "weeks_from").replace("FORTNIGHT", "fortnight_from");
+        let weeks_after = weeks.replace("WEEKS", "weeks_after").replace("FORTNIGHT", "fortnight_after");
         let year = format!(r"[0-9]{{4}}|(?:twenty|two\s+thousand(?:\s+and)?)\s+(?:{words})");
         Regex::new(&format!(
             r"(?ix)\b(?:
-            (?:(?:(?:next|this)\s+)?(?P<label>{WEEKDAY}),?\s+)?(?:the\s+)?
+            (?:(?:the|a)\s+)?(?:{WEEKDAY})\s+(?:in\s+(?:(?P<some_month>{MONTH})|(?P<some_next_month>next\s+month))|(?P<vague>after\s+next))
+          | (?:the\s+)?(?P<which>first|second|third|fourth|last)\s+(?P<which_day>{WEEKDAY})\s+(?:of|in)\s+(?:(?P<which_month>{MONTH})|(?P<which_next>next\s+month)|(?:the|this)\s+month)
+          | (?P<past>last\s+(?:{WEEKDAY}))
+          | (?:(?:(?:next|this)\s+)?(?P<label>{WEEKDAY}),?\s+)?(?:the\s+)?
             (?:
                 (?P<iso>[0-9]{{4}}[-/][0-9/-]+)
               | (?P<ambiguous>[0-9]{{1,2}}/[0-9]{{1,2}}(?:/[0-9]{{2,4}})?)
@@ -84,14 +90,17 @@ fn calendar_words() -> &'static Regex {
                     (?P<m1>{MONTH})\.?\s+(?:the\s+)?(?P<d1>{number})
                   | (?P<d2>{number})\s+(?:of\s+)?(?P<m2>{MONTH})
                 )(?:,?\s+(?P<year>{year}))?
+              | (?P<of_next_month>[0-9]{{1,2}}(?:st|nd|rd|th)|{ordinals})\s+(?:of\s+)?next\s+month
             )
           | (?P<month>{MONTH})\.?\s+(?P<month_year>{year})
-          | (?P<week_from>(?:a|one)\s+week\s+from\s+)?(?P<relative>day\s+after\s+tomorrow|tomorrow|today)
+          | (?:{weeks_from}\s+(?:from\s+)?)?(?P<relative>day\s+after\s+tomorrow|tomorrow|today)
           | in\s+(?P<ahead>[0-9]+|{words})\s+days?
-          | (?:a|one)\s+week\s+(?:from|after)\s+(?:this\s+)?(?P<week_after>{WEEKDAY})
-          | (?P<weekday_week>{WEEKDAY})\s+week
+          | {weeks_after}\s+(?:from|after)\s+(?:this\s+)?(?P<week_after>{WEEKDAY})
+          | (?P<weekday_week>{WEEKDAY})\s+(?:week|(?P<weekday_fortnight>fortnight))
+          | (?:the\s+)?week\s+after\s+next(?:,?\s+(?:on\s+)?(?P<after_next_day>{WEEKDAY}))?
+          | (?P<day_after_next>{WEEKDAY}),?\s+(?:(?:of|in)\s+)?the\s+week\s+after\s+next
           | (?:(?P<nth_next>next)\s+|this\s+)?(?P<nth_label>{WEEKDAY}),?\s+(?:(?:the\s+)?(?P<nth_digits>[0-9]{{1,2}})(?:st|nd|rd|th)|the\s+(?P<nth_word>{ordinals}))
-          | (?P<week_prefix>next\s+week\s+(?:on\s+)?)?(?P<next>next\s+)?(?P<weekday>{WEEKDAY})(?P<week_suffix>\s+(?:of\s+)?next\s+week)?
+          | (?P<week_prefix>next\s+week,?\s+(?:on\s+)?)?(?P<next>next\s+)?(?P<weekday>{WEEKDAY})(?P<week_suffix>,?\s+(?:(?:of|in)\s+)?next\s+week)?
           | (?P<next_week>next\s+week)
         )\b"
         ))
@@ -155,9 +164,63 @@ fn coming(weekday: &str, next: bool, today: NaiveDate) -> Option<Selection> {
     Some(Selection::Weekday(today.checked_add_days(Days::new(gap.into()))?, next))
 }
 
+/// The day of that name in the week of `date`.
+fn same_week(date: NaiveDate, weekday: Weekday) -> Option<NaiveDate> {
+    (date - Days::new(date.weekday().num_days_from_monday().into())).checked_add_days(Days::new(weekday.num_days_from_monday().into()))
+}
+
+/// How many weeks on from a day: "two weeks from Tuesday", "a fortnight tomorrow".
+fn weeks_said(c: &Captures<'_>, weeks: &str, fortnight: &str) -> Option<u64> {
+    match c.name(weeks) {
+        Some(said) if said.as_str() == "a" => Some(1),
+        Some(said) => number(said.as_str()).map(u64::from),
+        None => c.name(fortnight).map(|_| 2),
+    }
+}
+
 fn resolve_one(c: &Captures<'_>, today: NaiveDate) -> Option<Selection> {
     let next_monday =
         || today.checked_add_days(Days::new(7 - today.weekday().num_days_from_monday() as u64));
+    // "The Friday after next" is one or the other: they are asked. "A Friday in February" is four days: the month is known.
+    if c.name("vague").is_some() {
+        return None;
+    }
+    if c.name("some_next_month").is_some() {
+        let next = today.checked_add_months(Months::new(1))?;
+        return Some(Selection::Month(next.year(), next.month()));
+    }
+    if let Some(named) = c.name("some_month") {
+        let named = month(named.as_str())?;
+        return Some(Selection::Month(today.year() + i32::from(named < today.month()), named));
+    }
+    let after_next = || next_monday()?.checked_add_days(Days::new(7));
+    let weekday_of = |monday: NaiveDate, word: &str| {
+        monday.checked_add_days(Days::new(word.parse::<Weekday>().ok()?.num_days_from_monday().into()))
+    };
+    if let Some(word) = c.name("after_next_day").or(c.name("day_after_next")) {
+        return weekday_of(after_next()?, word.as_str()).map(Selection::Day);
+    }
+    if c[0].ends_with("week after next") || c[0].split_whitespace().rev().take(3).eq(["next", "after", "week"]) {
+        let monday = after_next()?;
+        return Some(Selection::Range(monday, monday.checked_add_days(Days::new(6))?));
+    }
+    // "The first Monday in February", "the last Friday of the month": the coming one.
+    if let Some(which) = c.name("which") {
+        let weekday = c["which_day"].parse::<Weekday>().ok()?;
+        let nth_in = |year, month| {
+            let first = NaiveDate::from_ymd_opt(year, month, 1)?;
+            match number(which.as_str()) {
+                Some(n) => NaiveDate::from_weekday_of_month_opt(year, month, weekday, n as u8),
+                None => first.checked_add_months(Months::new(1))?.iter_days().skip(1).map(|d| d - Days::new(8)).find(|d| d.weekday() == weekday),
+            }
+        };
+        if let Some(named) = c.name("which_month") {
+            let named = month(named.as_str())?;
+            return (0..=1).filter_map(|n| nth_in(today.year() + n, named)).find(|d| *d >= today).map(Selection::Day);
+        }
+        let of = today.checked_add_months(Months::new(c.name("which_next").is_some().into()))?;
+        return nth_in(of.year(), of.month()).filter(|d| *d >= today).map(Selection::Day);
+    }
     if c.name("next_week").is_some() {
         let monday = next_monday()?;
         return Some(Selection::Range(
@@ -171,7 +234,11 @@ fn resolve_one(c: &Captures<'_>, today: NaiveDate) -> Option<Selection> {
             0 => 7,
             gap => gap,
         };
-        return Some(Selection::Day(today.checked_add_days(Days::new((gap + 7).into()))?));
+        let weeks = match c.name("weekday_week") {
+            Some(_) => 1 + u64::from(c.name("weekday_fortnight").is_some()),
+            None => weeks_said(c, "weeks_after", "fortnight_after")?,
+        };
+        return Some(Selection::Day(today.checked_add_days(Days::new(u64::from(gap) + 7 * weeks))?));
     }
     // "Wednesday the thirteenth", with no month: the coming one. Read as "Wednesday" alone, a right booking for the
     // thirteenth was refused as not the caller's day, and refused again once they had repeated it. Where the coming
@@ -202,10 +269,12 @@ fn resolve_one(c: &Captures<'_>, today: NaiveDate) -> Option<Selection> {
             "tomorrow" => 1,
             _ => 2,
         };
-        let week = if c.name("week_from").is_some() { 7 } else { 0 };
-        today.checked_add_days(Days::new(gap + week))?
+        today.checked_add_days(Days::new(gap + 7 * weeks_said(c, "weeks_from", "fortnight_from").unwrap_or(0)))?
     } else if let Some(ahead) = c.name("ahead") {
         today.checked_add_days(Days::new(number(ahead.as_str())?.into()))?
+    } else if let Some(nth) = c.name("of_next_month") {
+        let month = today.checked_add_months(Months::new(1))?;
+        NaiveDate::from_ymd_opt(month.year(), month.month(), number(nth.as_str())?)?
     } else if let Some(iso) = c.name("iso") {
         let date = NaiveDate::parse_from_str(iso.as_str(), "%Y-%m-%d").ok()?;
         if date.year() < 1 || date.to_string() != iso.as_str() {
@@ -231,6 +300,29 @@ fn resolve_one(c: &Captures<'_>, today: NaiveDate) -> Option<Selection> {
         }
     }
     Some(Selection::Day(day))
+}
+
+/// Whether the week beside a weekday is that day's: not in "Tuesday, next week is no good" or "I'm away next week, Tuesday?".
+fn is_its_week(c: &Captures<'_>, before: &str, after: &str) -> bool {
+    let has = |text: &str, words: &[&str]| text.split(|c: char| !c.is_ascii_alphabetic()).any(|w| words.contains(&w));
+    if c.name("week_suffix").is_some_and(|week| week.as_str().starts_with(',')) {
+        let next = after.trim_start().split(|c: char| !c.is_ascii_alphabetic()).find(|w| !w.is_empty()).unwrap_or("");
+        return !matches!(next, "is" | "isn" | "s" | "i" | "we" | "won" | "doesn" | "no");
+    }
+    if c.name("week_prefix").is_some_and(|week| week.as_str().contains(',')) {
+        let clause = before.rsplit(['.', '?', '!', ';']).next().unwrap_or("");
+        return !has(clause, &["away", "not", "t", "cannot", "no", "busy", "full", "after", "before", "until", "till", "from", "by", "out", "overseas", "working", "is", "instead", "than"]);
+    }
+    true
+}
+
+/// Whether a day of the month that is not `day`'s follows at once: "next week, Tuesday" and then "the fifth".
+fn another_day_of_month(day: NaiveDate, after: &str) -> bool {
+    let Some(rest) = after.trim_start_matches([',', ' ']).strip_prefix("the ") else { return false };
+    let words = rest.split([' ', ',', '.', '?', '!']).take(2).collect::<Vec<_>>();
+    let nth = number(&words.join(" ")).or_else(|| number(words[0]));
+    // ("The first one you have" is no day of the month)
+    nth.is_some_and(|n| n > 3 && n != day.day())
 }
 
 /// Whether the ordinal after a weekday is its day of the month: not in "Wednesday, the first one you have".
@@ -312,17 +404,35 @@ fn resolve_text(text: &str, today: NaiveDate, allow_correction: bool) -> Selecti
     let mut end = 0;
     let mut selected = NoDate;
     let mut turned_down = false;
+    let mut week_said: Option<NaiveDate> = None;
     for c in calendar_words().captures_iter(&text) {
         let span = c.get(0).unwrap();
+        // ("The same as last Friday" is no day they want)
+        if c.name("past").is_some() {
+            end = span.end();
+            continue;
+        }
         let between = text[end..span.start()].trim();
         let mut words = between
             .split(|c: char| !c.is_ascii_alphabetic())
             .filter(|s| !s.is_empty());
         let current = match c.name("nth_label") {
             Some(label) if !is_day_of_month(&c, &text[span.end()..]) => coming(label.as_str(), c.name("nth_next").is_some(), today),
+            _ if !is_its_week(&c, &text[..span.start()], &text[span.end()..]) => None,
             _ => resolve_one(&c, today),
         }
+        .filter(|day| !(c.name("week_prefix").is_some() && day.day().is_some_and(|d| another_day_of_month(d, &text[span.end()..]))))
         .unwrap_or(Clarify);
+        // "Next week, Tuesday or Wednesday" and "Tuesday or Wednesday next week": both of them next week.
+        let its_week = if ["week_prefix", "week_suffix", "after_next_day", "day_after_next"].iter().any(|w| c.name(w).is_some()) { current.day() } else { None };
+        let (mut current, joined) = (current, matches!(between.trim_matches(',').trim(), "or" | "and" | "or on" | "and on"));
+        if let (true, Some(said), Weekday(day, false)) = (joined, week_said, current) {
+            current = same_week(said, day.weekday()).map_or(current, Day);
+        }
+        if let (true, Some(said), Weekday(day, false)) = (joined, its_week, selected) {
+            selected = same_week(said, day.weekday()).map_or(selected, Day);
+        }
+        week_said = its_week.or(week_said.filter(|_| joined));
         // A trailing weekday can label a date beyond this week. Compare
         // weekdays without replacing the selected day with the nearest one.
         if let (Day(date), Weekday(label, false)) = (selected, current) {
@@ -516,6 +626,68 @@ mod tests {
         for (question, needs) in [("What is the second option?", false), ("Who has the Fifth unit?", false), ("Is anyone in on the 13th?", true), ("What about Wednesday, the first appointment?", true), ("Are you open Wednesday?", true)] {
             assert_eq!(mentions_date(question), needs, "{question}");
         }
+    }
+
+    #[test]
+    fn the_other_ways_of_naming_a_day_are_read_or_asked_about() {
+        let today = NaiveDate::from_ymd_opt(2027, 1, 4).unwrap(); // a Monday
+        for (speech, expected) in [
+            ("Tuesday of next week", "2027-01-12"),
+            ("Tuesday, next week", "2027-01-12"),
+            ("next week, Tuesday", "2027-01-12"),
+            ("Could you do Tuesday in next week at ten?", "2027-01-12"),
+            ("two weeks from Tuesday", "2027-01-19"),
+            ("a fortnight from Tuesday", "2027-01-19"),
+            ("three weeks after Tuesday", "2027-01-26"),
+            ("Tuesday fortnight", "2027-01-19"),
+            ("Monday week", "2027-01-18"),
+            ("a week today", "2027-01-11"),
+            ("a week tomorrow please", "2027-01-12"),
+            ("two weeks today", "2027-01-18"),
+            ("a fortnight tomorrow", "2027-01-19"),
+            ("two weeks from today", "2027-01-18"),
+            ("the first Monday in February", "2027-02-01"),
+            ("first Monday of next month", "2027-02-01"),
+            ("the last Friday of the month", "2027-01-29"),
+            ("the last Sunday in February", "2027-02-28"),
+            ("the second Tuesday in March, at ten", "2027-03-09"),
+            ("the first Friday of January", "2028-01-07"),
+            ("the fifth of next month", "2027-02-05"),
+            ("Friday the fifth of next month", "2027-02-05"),
+            ("the 5th next month", "2027-02-05"),
+            ("the week after next, Friday", "2027-01-22"),
+            ("the week after next on Friday", "2027-01-22"),
+            ("Friday the week after next", "2027-01-22"),
+            ("Wednesday at ten, the same as last Friday", "2027-01-06"),
+            ("you came last Friday, can I have this Wednesday?", "2027-01-06"),
+            ("I need it mowed once a week, on Tuesday", "2027-01-05"),
+        ] {
+            assert_eq!(resolve(speech, today).day(), Some(expected.parse().unwrap()), "{speech}");
+        }
+        for (speech, month) in [("a Friday in February", (2027, 2)), ("Friday in March", (2027, 3)), ("Friday in next month", (2027, 2)), ("a Monday in January", (2027, 1))] {
+            assert_eq!(resolve(speech, today), Selection::Month(month.0, month.1), "{speech}");
+        }
+        assert_eq!(put_right(["The fifth please", "Do you have a Friday in February?"], today), NaiveDate::from_ymd_opt(2027, 2, 5));
+        assert!(matches_lookup("2027-02-01 to 2027-02-28", "Is there a Friday in February?", today));
+        for speech in ["next week, Tuesday or Wednesday", "Tuesday or Wednesday next week", "Tuesday next week or Wednesday"] {
+            assert_eq!(resolve(speech, today), Selection::Either(NaiveDate::from_ymd_opt(2027, 1, 12).unwrap(), NaiveDate::from_ymd_opt(2027, 1, 13).unwrap()), "{speech}");
+        }
+        assert_eq!(resolve("next week, Tuesday the twelfth", today).day(), NaiveDate::from_ymd_opt(2027, 1, 12));
+        assert_eq!(resolve("next week Tuesday, the first one you have", today).day(), NaiveDate::from_ymd_opt(2027, 1, 12));
+        for speech in ["next week, Tuesday the fifth", "next week on Tuesday the twenty-first", "Tuesday, next week is no good", "Tuesday, next week I'm away", "I'm away next week, Tuesday please", "I can't do next week, Tuesday?", "the Friday after next", "Friday after next", "Thursday the fifth of next month", "the thirty-first of next month", "the first Sunday of the month, sorry, the Friday after next"] {
+            assert_eq!(resolve(speech, today), Selection::Clarify, "{speech}");
+        }
+        for speech in ["you came last Friday", "I rang two weeks ago"] {
+            assert_eq!(resolve(speech, today), Selection::NoDate, "{speech}");
+        }
+        assert!(matches_lookup("2027-01-18 to 2027-01-24", "the week after next", today));
+        assert!(matches_lookup("2027-01-11 to 2027-01-17", "next week", today));
+        assert!(matches_lookup("availability 2027-01-19", "Is two weeks from Tuesday free?", today));
+        assert!(!matches_lookup("availability 2027-01-05", "Is two weeks from Tuesday free?", today));
+        let late = NaiveDate::from_ymd_opt(2027, 1, 30).unwrap();
+        assert_eq!(resolve("the first Monday of the month", late), Selection::Clarify);
+        assert_eq!(resolve("the thirtieth of next month", late), Selection::Clarify);
+        assert_eq!(resolve("the last Friday of next month", late).day(), NaiveDate::from_ymd_opt(2027, 2, 26));
     }
 
     #[test]
