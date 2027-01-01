@@ -1232,7 +1232,7 @@ impl CompanionPeer {
 
         let offer = peer
             .create_offer(OfferOptions {
-                offer_to_receive_audio: true,
+                offer_to_receive_audio: Some(true),
                 ..OfferOptions::default()
             })
             .await?;
