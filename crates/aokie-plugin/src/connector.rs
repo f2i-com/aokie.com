@@ -964,6 +964,7 @@ impl Plugin {
             self.ack_mode,
             self.host_rpc.clone(),
             transport_mode,
+            self.radio_start_error.clone(),
         ) {
             Ok(handle) => {
                 eprintln!(

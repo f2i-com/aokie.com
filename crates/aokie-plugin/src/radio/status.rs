@@ -56,6 +56,7 @@ pub struct RadioStatus {
     /// Devices seen connected during this radio session (the durable link
     /// keys live in the aokie pairing store; this is the live view).
     pub paired: Mutex<Vec<PairedDevice>>,
+    /// (A radio started again begins with what stopped the one before it, until its dongle opens.)
     /// Last fatal reason the radio reported (no dongle, driver not bound, â€¦).
     pub last_error: Mutex<Option<String>>,
     /// Speech results that arrived for a call that was no longer current and

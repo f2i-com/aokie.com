@@ -857,6 +857,13 @@ impl AokieRuntime {
         let _ = self.control_tx.send(ControlCommand::Shutdown);
     }
 
+    /// Whether the runtime's thread is over: it could not open the dongle, or gave up on it. Nothing more will come of
+    /// this runtime, and `try_recv_event` says no more than "nothing just now": a caller that only polls that would
+    /// wait for ever. What the thread said as it ended is in the event channel by then.
+    pub fn has_ended(&self) -> bool {
+        self.handle.as_ref().is_none_or(JoinHandle::is_finished)
+    }
+
     /// Stop the runtime and wait up to `within` for its thread to end. What
     /// the runtime says as it ends (a text still open is reported failed,
     /// review 3 #7) is then waiting in the event channel for the caller to

@@ -828,7 +828,11 @@ pub(super) fn handle_event(
             // Phonebook / MNS-subscribe are diagnostic; nothing to surface yet.
         }
         E::Error(e) => {
-            *status.last_error.lock().unwrap() = Some(e.clone());
+            // A radio started again and again while its dongle is missing meets one error each time: one incident, told once.
+            let before = status.last_error.lock().unwrap().replace(e.clone());
+            if before.as_deref() == Some(e.as_str()) && status.dongle_ready_epoch.load(Ordering::Relaxed) == 0 {
+                return;
+            }
             // Every hardware error is its own incident — without an occurrence
             // id the SECOND distinct error would collide with the first's key
             // and be silently dropped (essential/outboxed event!).

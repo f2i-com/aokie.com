@@ -4034,10 +4034,15 @@ fn observed_outgoing_dial_publishes_direction_for_current_call() {
 struct StoppingBackend {
     events: std::collections::VecDeque<aokie_dongle::bluetooth::BluetoothEvent>,
     stopped: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// Its thread is over by itself (no dongle).
+    ended: bool,
 }
 
 #[cfg(aokie_radio)]
 impl crate::backend::RadioBackend for StoppingBackend {
+    fn has_ended(&self) -> bool {
+        self.ended
+    }
     fn try_recv_event(&mut self) -> Option<aokie_dongle::bluetooth::BluetoothEvent> {
         self.events.pop_front()
     }
@@ -4133,6 +4138,7 @@ fn a_stop_answers_the_texts_the_phone_link_still_held_before_it_is_acknowledged(
     let mut bt = StoppingBackend {
         events: std::collections::VecDeque::new(),
         stopped: stopped.clone(),
+        ended: false,
     };
     let (control_tx, control_rx) = std::sync::mpsc::channel();
     let (done_tx, done_rx) = std::sync::mpsc::channel();
@@ -4162,6 +4168,57 @@ fn a_stop_answers_the_texts_the_phone_link_still_held_before_it_is_acknowledged(
         .find(|line| line.contains(crate::contract::events::SMS_FAILED))
         .expect("the text the link held got its outcome");
     assert!(failed.contains("sms_open"), "{failed}");
+}
+
+/// A phone link whose dongle was not there when the plugin started is over: the loop says why and ends, so the plugin
+/// starts the radio again. It used to go on polling the dead link, and the line stayed down until the plugin was
+/// restarted by hand (1 January 2027: the dongle had dropped off USB as OAIY closed). Each new try that fails for the
+/// same reason is the same incident, not a new one.
+#[cfg(aokie_radio)]
+#[test]
+fn a_phone_link_that_ended_by_itself_ends_the_loop_and_is_told_once() {
+    use aokie_dongle::bluetooth::BluetoothEvent as E;
+    let tried = |stopped_by: Option<&str>, events: Vec<E>| {
+        let mut bt = StoppingBackend { events: events.into(), stopped: Default::default(), ended: true };
+        // (held: a loop that does not end by itself must not end for want of anyone to control it)
+        let (control_tx, control_rx) = std::sync::mpsc::channel();
+        let status = std::sync::Arc::new(RadioStatus {
+            last_error: std::sync::Mutex::new(stopped_by.map(str::to_string)),
+            ..RadioStatus::default()
+        });
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        let seen = status.clone();
+        std::thread::spawn(move || {
+            let dir = tempfile::tempdir().unwrap();
+            let mut sink = crate::event_bridge::VecSink::default();
+            run_loop(
+                &mut bt,
+                None,
+                &mut sink,
+                control_rx,
+                status,
+                false,
+                false,
+                None,
+                crate::host_rpc::HostRpc::new(),
+                dir.path(),
+                crate::remote_media::RemoteMediaHandle::spawn().unwrap(),
+            );
+            let _ = done_tx.send(sink.lines);
+        });
+        let lines = done_rx.recv_timeout(std::time::Duration::from_secs(20)).expect("the loop ends with its link");
+        drop(control_tx);
+        let told = lines.iter().filter(|l| l.contains(crate::contract::events::HARDWARE_ERROR)).count();
+        let why = seen.last_error.lock().unwrap().clone();
+        (told, why)
+    };
+    let missing = || E::Error("no dongle found".into());
+    let why = |text: &str| Some(text.to_string());
+    assert_eq!(tried(None, vec![missing()]), (1, why("no dongle found")));
+    assert_eq!(tried(Some("no dongle found"), vec![missing()]), (0, why("no dongle found")), "the same again is not told again");
+    assert_eq!(tried(Some("the dongle is in use"), vec![missing()]), (1, why("no dongle found")), "another reason is");
+    // (a dongle that opened, and then failed the same way, is a new incident)
+    assert_eq!(tried(Some("no dongle found"), vec![E::Initialized("AA:BB".into()), missing()]), (1, why("no dongle found")));
 }
 
 /// Review 3 #21: refusing a screened caller while the phone rings is the

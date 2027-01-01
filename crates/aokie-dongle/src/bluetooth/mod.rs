@@ -401,6 +401,11 @@ impl BluetoothManager {
         self.runtime.stop_within(within)
     }
 
+    /// Whether the phone link is over for good (the dongle could not be opened, or was given up on).
+    pub fn has_ended(&self) -> bool {
+        self.runtime.has_ended()
+    }
+
     /// Current SCO sample rate (8000 for CVSD, 16000 for mSBC).
     pub fn get_sample_rate(&self) -> u16 {
         self.runtime.sample_rate()

@@ -11,7 +11,8 @@ use super::*;
 /// [`RadioStatus`] (and via an `aokie.dongle.ready` / `aokie.hardware.error`
 /// event). `preferred_path` pins a specific dongle path (a WinUSB path on
 /// Windows, `usb:<bus>:<address>` on Linux and macOS), or `None` takes the
-/// first enumerated HCI controller.
+/// first enumerated HCI controller. `stopped_by` is what ended the radio
+/// before this one, if one did.
 #[cfg(aokie_radio)]
 pub fn spawn(
     data_dir: std::path::PathBuf,
@@ -23,6 +24,7 @@ pub fn spawn(
     ack_mode: bool,
     host_rpc: Arc<crate::host_rpc::HostRpc>,
     transport_mode: crate::backend::TransportMode,
+    stopped_by: Option<String>,
 ) -> Result<RadioHandle, String> {
     use crate::backend::{RadioBackend, TransportMode};
     use std::sync::mpsc;
@@ -38,7 +40,10 @@ pub fn spawn(
     }
 
     let (control_tx, control_rx) = mpsc::channel::<RadioControl>();
-    let status = Arc::new(RadioStatus::default());
+    let status = Arc::new(RadioStatus {
+        last_error: Mutex::new(stopped_by),
+        ..RadioStatus::default()
+    });
     let status_thread = status.clone();
     let remote_media = crate::remote_media::RemoteMediaHandle::spawn()?;
     let remote_media_thread = remote_media.clone();
@@ -224,6 +229,7 @@ pub fn spawn(
     _ack_mode: bool,
     _host_rpc: Arc<crate::host_rpc::HostRpc>,
     _transport_mode: crate::backend::TransportMode,
+    _stopped_by: Option<String>,
 ) -> Result<RadioHandle, String> {
     Err(
         "the Aokie radio needs a system its USB transport is written for (Windows, Linux or macOS)"

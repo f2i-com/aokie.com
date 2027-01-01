@@ -574,6 +574,8 @@ pub(super) fn run_loop(
         status
             .loop_phase
             .store(loop_phase::EVENTS, Ordering::Relaxed);
+        // (asked before its events are read: what the link said as it ended is then among them)
+        let link_ended = bt.has_ended();
 
         #[cfg(feature = "voice")]
         drain_bluetooth_events(
@@ -626,6 +628,15 @@ pub(super) fn run_loop(
             &mut ctx,
             &mut idle,
         );
+        // The dongle could not be opened (it was not plugged in, or had dropped off USB as the last process closed it),
+        // or was given up on. Nothing comes from this link again. The loop went on as if the phone were only quiet, so
+        // no one started the radio again until the plugin itself was. A call or a text it still held is closed then
+        // (`Plugin::reap_finished_radio`).
+        if link_ended {
+            eprintln!("[aokie-plugin] the phone link has ended; the radio stops, to be started again");
+            emit_forced_transcript_settlements(outbox, sink);
+            return;
+        }
 
         // Auto-connect the last phone once the dongle is initialised and no
         // phone is on the line yet. bt.connect() blocks up to its stall

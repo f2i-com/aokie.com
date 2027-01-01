@@ -85,6 +85,11 @@ pub trait RadioBackend: Send {
     fn stop_within(&mut self, _within: std::time::Duration) -> bool {
         true
     }
+    /// Whether the phone link is over for good: its dongle could not be opened, or was given up on. The radio loop
+    /// then ends, and `Plugin::revive_radio` starts a new one. A link that never ends by itself keeps the default.
+    fn has_ended(&self) -> bool {
+        false
+    }
     /// `AT+BCC` audio self-heal for an active call with no SCO. Backends
     /// where the OS owns call audio (native Windows stack) keep the default
     /// refusal — their dead-air watchdog is disabled anyway.
@@ -199,6 +204,9 @@ impl RadioBackend for UsbRadioBackend {
     }
     fn stop_within(&mut self, within: std::time::Duration) -> bool {
         self.inner.stop_within(within)
+    }
+    fn has_ended(&self) -> bool {
+        self.inner.has_ended()
     }
     fn open_pairing_window(&self, seconds: u64) {
         self.inner.open_pairing_window(seconds);
